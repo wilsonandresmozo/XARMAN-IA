@@ -13,7 +13,7 @@ XARMAN es una aplicación de escritorio para Windows que conversa contigo por te
 - **HUD estilo Jarvis**: núcleo animado en canvas que reacciona al estado del asistente (en espera, escuchando, procesando, ejecutando, hablando) + consola de chat con actividad de herramientas en tiempo real.
 - **Voz bidireccional**: dictado push-to-talk (mantén pulsado el micrófono o `Ctrl+Espacio`) con transcripción (STT) y respuestas habladas (TTS) con voz masculina configurable.
 - **Agente autónomo real**: bucle de *tool calling* (`planificar → ejecutar → observar → responder`) con modelo configurable, límite de pasos y manejo de errores.
-- **Multi-proveedor compatible OpenAI**: OpenAI, OpenCode Zen (modelos gratuitos y de pago) o cualquier endpoint propio (Ollama, LM Studio, OpenRouter…).
+- **Multi-proveedor compatible OpenAI**: OpenAI, OpenCode Go (suscripción mensual), OpenCode Zen (modelos gratuitos y de pago) o cualquier endpoint propio (Ollama, LM Studio, OpenRouter…).
 - **Híbrido con OpenCode**: herramienta `delegate_to_opencode` para delegar tareas largas de programación/edición al CLI de OpenCode si está instalado.
 - **Permisos por riesgo**:
   - 🟢 `safe`: lectura o acciones inocuas → se ejecutan automáticamente.
@@ -142,8 +142,11 @@ Variables de entorno opcionales: `XARMAN_PORT` (por defecto `4765`), `XARMAN_DAT
 | Proveedor | URL base | Modelo por defecto | Notas |
 | --- | --- | --- | --- |
 | OpenAI | `https://api.openai.com/v1` | `gpt-4.1` | El modelo es editable; también aporta la voz. |
-| OpenCode Zen | `https://opencode.ai/zen/v1` | `deepseek-v4.1-flash-free` | Modelos gratuitos y de pago; ideal para el agente. |
+| OpenCode Go | `https://opencode.ai/inference/go/v1` | `deepseek-v4.1-flash` | Usa tu suscripción mensual OpenCode Go (misma clave `oc_sk_`); consume tu límite Go. |
+| OpenCode Zen | `https://opencode.ai/zen/v1` | `deepseek-v4.1-flash-free` | Modelos gratuitos (con límite) y de pago con saldo de OpenCode; misma clave `oc_sk_`. |
 | Custom | La que indiques | — | Cualquier API `/chat/completions` compatible con OpenAI. |
+
+> **OpenCode Go vs Zen:** son dos puertas distintas de OpenCode. La suscripción mensual Go se usa en `https://opencode.ai/inference/go/v1` con modelos como `deepseek-v4.1-flash`, `kimi-k3`, `claude-haiku-5-5`…; Zen (`/zen/v1`) ofrece modelos gratuitos (con límite) y modelos de pago con saldo. XARMAN envía la cabecera `x-opencode-session` que Go exige para enrutar y cachear.
 
 ### OpenCode híbrido (opcional)
 

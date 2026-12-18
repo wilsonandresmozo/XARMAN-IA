@@ -65,6 +65,7 @@ export default function SettingsModal({
   const [saving, setSaving] = useState(false);
   const [keyInputs, setKeyInputs] = useState<Record<ProviderId, string>>({
     openai: "",
+    opencode_go: "",
     opencode: "",
     custom: "",
   });
@@ -77,7 +78,7 @@ export default function SettingsModal({
     if (open) {
       setDraft(view.settings);
       setTab(initialTab);
-      setKeyInputs({ openai: "", opencode: "", custom: "" });
+      setKeyInputs({ openai: "", opencode_go: "", opencode: "", custom: "" });
     }
   }, [open, initialTab, view.settings]);
 
@@ -296,15 +297,25 @@ export default function SettingsModal({
                 </div>
                 <p className="card-hint">
                   Las claves se guardan cifradas en tu equipo y nunca se muestran de vuelta ni se
-                  suben al repositorio. Cada fila tiene su propio botón Guardar. Las claves de
-                  OpenCode empiezan por <code>oc_sk_</code> (van en OpenCode Zen); las de OpenAI
-                  por <code>sk-</code> (la voz usa siempre la clave de OpenAI).
+                  suben al repositorio. Cada fila tiene su propio botón Guardar. La misma clave de
+                  OpenCode (<code>oc_sk_...</code>) sirve para <strong>OpenCode Go</strong> y{" "}
+                  <strong>OpenCode Zen</strong>; las de OpenAI empiezan por <code>sk-</code> (la
+                  voz usa siempre la clave de OpenAI).
                 </p>
                 <div className="secret-rows">
-                  {view.providers.map((p) => (
+                  {view.providers
+                    .filter(
+                      (p, index, arr) =>
+                        arr.findIndex((x) => x.secret_name === p.secret_name) === index,
+                    )
+                    .map((p) => (
                     <div className="secret-row" key={p.id}>
                       <div className="secret-meta">
-                        <span className="secret-name">{p.label}</span>
+                        <span className="secret-name">
+                          {p.secret_name === "opencode_api_key"
+                            ? "OpenCode (Go / Zen)"
+                            : p.label}
+                        </span>
                         <span className={`status-pill ${view.secrets[p.id] ? "ok" : "off"}`}>
                           {view.secrets[p.id] ? "Guardada" : "No configurada"}
                         </span>
@@ -322,8 +333,8 @@ export default function SettingsModal({
                               ? "Pega una clave nueva para reemplazarla…"
                               : p.id === "openai"
                                 ? "Pega tu API key de OpenAI (sk-...)"
-                                : p.id === "opencode"
-                                  ? "Pega tu API key de OpenCode Zen (oc_sk_...)"
+                                : p.secret_name === "opencode_api_key"
+                                  ? "Pega tu API key de OpenCode (oc_sk_...)"
                                   : "Pega tu API key…"
                           }
                           spellCheck={false}

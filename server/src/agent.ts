@@ -205,7 +205,7 @@ export async function sendMessage(store: Store, text: string): Promise<ChatReply
 
     let message: Record<string, unknown>;
     try {
-      message = await chatCompletion(cfg, messages, tools);
+      message = await chatCompletion(cfg, messages, tools, { sessionId: store.sessionId });
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);
       emitAgentEvent({ kind: "error", message: msg });

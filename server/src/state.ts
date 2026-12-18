@@ -1,9 +1,10 @@
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-export type ProviderId = "openai" | "opencode" | "custom";
+export type ProviderId = "openai" | "opencode_go" | "opencode" | "custom";
 
 export interface AppSettings {
   provider: ProviderId;
@@ -30,6 +31,7 @@ export interface ProviderPreset {
 
 export interface SecretStatus {
   openai: boolean;
+  opencode_go: boolean;
   opencode: boolean;
   custom: boolean;
 }
@@ -77,7 +79,10 @@ export function normalizeSettings(input: Partial<AppSettings> | null | undefined
   const src = input ?? {};
   const provider = String(src.provider ?? base.provider).trim().toLowerCase();
   const safeProvider: ProviderId =
-    provider === "opencode" || provider === "custom" || provider === "openai"
+    provider === "opencode" ||
+    provider === "opencode_go" ||
+    provider === "custom" ||
+    provider === "openai"
       ? provider
       : "openai";
   const maxStepsRaw = Number(src.max_steps ?? base.max_steps);
@@ -114,6 +119,28 @@ export function providerPresets(): ProviderPreset[] {
         "Chat, voz (STT/TTS) y visión. También se usa para la voz si eliges otro proveedor de chat.",
     },
     {
+      id: "opencode_go",
+      label: "OpenCode Go",
+      base_url: "https://opencode.ai/inference/go/v1",
+      default_model: "deepseek-v4.1-flash",
+      suggested_models: [
+        "deepseek-v4.1-flash",
+        "deepseek-v4.1-flash-fast",
+        "deepseek-v4-pro",
+        "kimi-k3",
+        "claude-haiku-5-5",
+        "glm-5.4",
+        "minimax-m4",
+        "qwen3.8-max",
+        "gemini-4-argon",
+        "gpt-6-luna",
+        "grok-4.7",
+      ],
+      secret_name: "opencode_api_key",
+      notes:
+        "Tu suscripción mensual OpenCode Go. Usa la misma clave oc_sk_ de OpenCode y consume tu límite Go (DeepSeek, Kimi, Claude, GLM…).",
+    },
+    {
       id: "opencode",
       label: "OpenCode Zen",
       base_url: "https://opencode.ai/zen/v1",
@@ -122,14 +149,12 @@ export function providerPresets(): ProviderPreset[] {
         "deepseek-v4.1-flash-free",
         "muse-ember-1.1-free",
         "big-pickle",
+        "flint-v1.1-free",
         "nemotron-3.5-super-vl-free",
-        "deepseek-v4-pro",
-        "kimi-k3",
-        "claude-haiku-5-5",
       ],
       secret_name: "opencode_api_key",
       notes:
-        "API compatible con OpenAI. Incluye modelos gratuitos y de pago; ideal para el agente autónomo.",
+        "Modelos gratuitos (con límite de uso) y modelos de pago con el saldo de OpenCode. Misma clave oc_sk_ que Go.",
     },
     {
       id: "custom",
@@ -148,6 +173,7 @@ export function keyNameFor(provider: string): string | null {
   switch (provider) {
     case "openai":
       return "openai_api_key";
+    case "opencode_go":
     case "opencode":
       return "opencode_api_key";
     case "custom":
@@ -252,9 +278,11 @@ export class SecretStore {
   }
 
   status(): SecretStatus {
+    const opencode = Boolean(this.get("opencode_api_key"));
     return {
       openai: Boolean(this.get("openai_api_key")),
-      opencode: Boolean(this.get("opencode_api_key")),
+      opencode_go: opencode,
+      opencode,
       custom: Boolean(this.get("custom_api_key")),
     };
   }
@@ -278,6 +306,8 @@ export interface AuditEntry {
 export class Store {
   readonly dataDir: string;
   readonly secrets: SecretStore;
+  /** Identificador estable por ejecución para la cabecera x-opencode-session de OpenCode Go. */
+  readonly sessionId: string = randomUUID();
   settings: AppSettings;
   history: unknown[];
   memory: MemoryData;

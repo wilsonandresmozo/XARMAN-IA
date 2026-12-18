@@ -1,4 +1,4 @@
-export type ProviderId = "openai" | "opencode" | "custom";
+export type ProviderId = "openai" | "opencode_go" | "opencode" | "custom";
 
 export interface AppSettings {
   provider: ProviderId;
@@ -25,6 +25,7 @@ export interface ProviderPreset {
 
 export interface SecretStatus {
   openai: boolean;
+  opencode_go: boolean;
   opencode: boolean;
   custom: boolean;
 }

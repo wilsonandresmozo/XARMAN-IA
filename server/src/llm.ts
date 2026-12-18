@@ -36,6 +36,11 @@ export function resolveProvider(store: Store): ResolvedProvider {
       account = "openai_api_key";
       defaultModel = "gpt-4.1";
       break;
+    case "opencode_go":
+      baseUrl = "https://opencode.ai/inference/go/v1";
+      account = "opencode_api_key";
+      defaultModel = "deepseek-v4.1-flash";
+      break;
     case "opencode":
       baseUrl = "https://opencode.ai/zen/v1";
       account = "opencode_api_key";
@@ -96,6 +101,7 @@ export async function chatCompletion(
   cfg: ResolvedProvider,
   messages: unknown[],
   tools?: unknown[],
+  opts: { sessionId?: string } = {},
 ): Promise<Record<string, unknown>> {
   const body: Record<string, unknown> = { model: cfg.model, messages };
   if (tools && tools.length > 0) {
@@ -103,14 +109,21 @@ export async function chatCompletion(
     body.tool_choice = "auto";
   }
 
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${cfg.apiKey}`,
+    "Content-Type": "application/json",
+    "User-Agent": "xarman/0.1",
+  };
+  if (cfg.provider === "opencode_go") {
+    // OpenCode Go pide un ID de sesión estable por conversación para enrutado y caché.
+    headers["x-opencode-session"] = opts.sessionId || "xarman-session";
+  }
+
   const res = await providerFetch(
     `${cfg.baseUrl}/chat/completions`,
     {
       method: "POST",
-      headers: {
-        Authorization: `Bearer ${cfg.apiKey}`,
-        "Content-Type": "application/json",
-      },
+      headers,
       body: JSON.stringify(body),
     },
     120_000,
