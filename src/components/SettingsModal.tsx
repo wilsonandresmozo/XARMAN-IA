@@ -299,8 +299,9 @@ export default function SettingsModal({
                   Las claves se guardan cifradas en tu equipo y nunca se muestran de vuelta ni se
                   suben al repositorio. Cada fila tiene su propio botón Guardar. La misma clave de
                   OpenCode (<code>oc_sk_...</code>) sirve para <strong>OpenCode Go</strong> y{" "}
-                  <strong>OpenCode Zen</strong>; las de OpenAI empiezan por <code>sk-</code> (la
-                  voz usa siempre la clave de OpenAI).
+                  <strong>OpenCode Zen</strong>; las de OpenAI empiezan por <code>sk-</code>{" "}
+                  (opcional: activa la voz premium de OpenAI; sin ella se usa la voz local de
+                  Windows/Edge).
                 </p>
                 <div className="secret-rows">
                   {view.providers
@@ -381,11 +382,14 @@ export default function SettingsModal({
                   />
                   <span>
                     <strong>Voz activada</strong>
-                    <small>Dictado con micrófono (STT) y respuestas habladas (TTS).</small>
+                    <small>
+                      Dictado y respuestas habladas. Con clave de OpenAI usa su voz; sin ella usa
+                      la voz local de Edge/Windows.
+                    </small>
                   </span>
                 </label>
                 <label className="field">
-                  <span>Voz de Xarman</span>
+                  <span>Voz de Xarman (OpenAI; sin clave se elige voz local)</span>
                   <select
                     value={draft.voice_name}
                     onChange={(e) => setDraft({ ...draft, voice_name: e.target.value })}

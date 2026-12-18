@@ -116,7 +116,7 @@ export function providerPresets(): ProviderPreset[] {
       suggested_models: ["gpt-4.1", "gpt-4.1-mini", "gpt-4o", "gpt-4o-mini", "o4-mini"],
       secret_name: "openai_api_key",
       notes:
-        "Chat, voz (STT/TTS) y visión. También se usa para la voz si eliges otro proveedor de chat.",
+        "Chat con GPT y voz premium (STT/TTS) opcional. Sin clave de OpenAI, XARMAN usa la voz local de Windows/Edge.",
     },
     {
       id: "opencode_go",

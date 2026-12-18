@@ -25,7 +25,11 @@ import { api, connectEventStream, errorMessage } from "./lib/api";
 import {
   blobToBase64,
   cleanForSpeech,
+  getLocalRecognitionCtor,
+  localTtsAvailable,
   playAudioBase64,
+  speakLocal,
+  type LocalRecognition,
   type PlaybackHandle,
 } from "./lib/audio";
 import type {
@@ -118,6 +122,8 @@ export default function App() {
   const autoSpeakRef = useRef(autoSpeak);
   const audioRef = useRef<PlaybackHandle | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
+  const recognitionRef = useRef<LocalRecognition | null>(null);
+  const localFinalRef = useRef("");
   const wantRecordingRef = useRef(false);
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -134,6 +140,15 @@ export default function App() {
     autoSpeakRef.current = autoSpeak;
     localStorage.setItem("xarman.autospeak", autoSpeak ? "1" : "0");
   }, [autoSpeak]);
+
+  // Precarga las voces locales de Windows/Edge para el modo sin clave de OpenAI.
+  useEffect(() => {
+    if (!localTtsAvailable()) return;
+    const load = () => window.speechSynthesis.getVoices();
+    load();
+    window.speechSynthesis.addEventListener("voiceschanged", load);
+    return () => window.speechSynthesis.removeEventListener("voiceschanged", load);
+  }, []);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -245,25 +260,38 @@ export default function App() {
     async (text: string) => {
       const current = viewRef.current;
       const clean = cleanForSpeech(text);
-      if (!clean) {
-        setActivity("idle");
-        return;
-      }
-      if (!current || !current.settings.voice_enabled || !current.secrets.openai) {
+      if (!clean || !current?.settings.voice_enabled) {
         setActivity("idle");
         return;
       }
       stopAudio();
       setActivity("speaking");
-      try {
-        const speech = await api.synthesizeSpeech(clean);
-        audioRef.current = playAudioBase64(speech.audio_base64, speech.mime, () => {
-          audioRef.current = null;
-          setActivity((prev) => (prev === "speaking" ? "idle" : prev));
-        });
-      } catch (error) {
-        showToast(errorMessage(error));
-        setActivity("idle");
+
+      const finish = () => {
+        audioRef.current = null;
+        setActivity((prev) => (prev === "speaking" ? "idle" : prev));
+      };
+
+      // Si hay clave de OpenAI se usa su voz (más natural). Si no, o si falla, voz local.
+      if (current.secrets.openai) {
+        try {
+          const speech = await api.synthesizeSpeech(clean);
+          audioRef.current = playAudioBase64(speech.audio_base64, speech.mime, finish);
+          return;
+        } catch (error) {
+          if (!localTtsAvailable()) {
+            showToast(errorMessage(error));
+            finish();
+            return;
+          }
+        }
+      }
+
+      if (localTtsAvailable()) {
+        audioRef.current = speakLocal(clean, current.settings.voice_name, finish);
+      } else {
+        showToast("No hay voz disponible. Instala voces en Windows o agrega una clave de OpenAI.");
+        finish();
       }
     },
     [showToast, stopAudio],
@@ -291,9 +319,7 @@ export default function App() {
           },
         ]);
         const shouldSpeak =
-          autoSpeakRef.current &&
-          Boolean(viewRef.current?.settings.voice_enabled) &&
-          Boolean(viewRef.current?.secrets.openai);
+          autoSpeakRef.current && Boolean(viewRef.current?.settings.voice_enabled);
         if (shouldSpeak) {
           await speakReply(reply.reply);
         } else {
@@ -328,6 +354,15 @@ export default function App() {
   // -------------------------------------------------------------------------
   const stopRecording = useCallback(() => {
     wantRecordingRef.current = false;
+    const recognition = recognitionRef.current;
+    if (recognition) {
+      recognitionRef.current = null;
+      try {
+        recognition.stop();
+      } catch {
+        /* ignorar */
+      }
+    }
     const recorder = recorderRef.current;
     recorderRef.current = null;
     if (recorder && recorder.state !== "inactive") {
@@ -339,8 +374,95 @@ export default function App() {
     }
   }, []);
 
+  /** Dictado local con la Web Speech API de Edge (no requiere clave de OpenAI). */
+  const startLocalRecognition = useCallback(() => {
+    const Ctor = getLocalRecognitionCtor();
+    if (!Ctor) {
+      showToast(
+        "El dictado local no está disponible en este navegador. Escribe la orden o agrega una clave de OpenAI para voz.",
+      );
+      return false;
+    }
+    if (recognitionRef.current) return true;
+    wantRecordingRef.current = true;
+    stopAudio();
+    localFinalRef.current = "";
+
+    let recognition: LocalRecognition;
+    try {
+      recognition = new Ctor();
+    } catch {
+      showToast("No se pudo iniciar el reconocimiento de voz local.");
+      return false;
+    }
+
+    const browserLang = navigator.language || "es-CO";
+    recognition.lang = browserLang.toLowerCase().startsWith("es") ? browserLang : "es-CO";
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.onresult = (event) => {
+      let finalText = "";
+      let interimText = "";
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const result = event.results[i];
+        const transcript = result[0]?.transcript ?? "";
+        if (result.isFinal) finalText += transcript;
+        else interimText += transcript;
+      }
+      if (finalText.trim()) {
+        localFinalRef.current =
+          (localFinalRef.current ? `${localFinalRef.current} ` : "") + finalText.trim();
+        setInput(localFinalRef.current);
+      } else if (interimText.trim()) {
+        setInput(interimText.trim());
+      }
+    };
+    recognition.onerror = (event) => {
+      const code = event?.error ?? "";
+      if (!code || code === "aborted" || code === "no-speech") return;
+      const message =
+        code === "not-allowed" || code === "service-not-allowed"
+          ? "Permiso de micrófono denegado para el dictado local."
+          : code === "network"
+            ? "El dictado local de Edge necesita conexión a internet."
+            : `Error de dictado local: ${code}`;
+      showToast(message);
+    };
+    recognition.onend = () => {
+      if (recognitionRef.current === recognition) recognitionRef.current = null;
+      wantRecordingRef.current = false;
+      setRecording(false);
+      const text = localFinalRef.current.trim();
+      localFinalRef.current = "";
+      if (!text) {
+        setActivity((p) => (p === "listening" ? "idle" : p));
+        return;
+      }
+      setInput("");
+      setActivity("thinking");
+      if (!busyRef.current) sendRef.current(text);
+      else setActivity("idle");
+    };
+
+    try {
+      recognition.start();
+    } catch {
+      showToast("No se pudo iniciar el micrófono para el dictado local.");
+      return false;
+    }
+    recognitionRef.current = recognition;
+    setRecording(true);
+    setActivity("listening");
+    return true;
+  }, [showToast, stopAudio]);
+
   const startRecording = useCallback(async () => {
-    if (recorderRef.current || busyRef.current) return;
+    if (recorderRef.current || recognitionRef.current || busyRef.current) return;
+    // Sin clave de OpenAI: dictado local de Edge (Web Speech API).
+    if (!viewRef.current?.secrets.openai) {
+      startLocalRecognition();
+      return;
+    }
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
       showToast("Este entorno no permite grabar audio.");
       return;
@@ -396,13 +518,13 @@ export default function App() {
       showToast("No se pudo acceder al micrófono. Revisa los permisos de micrófono en Windows/Edge.");
       setActivity((p) => (p === "listening" ? "idle" : p));
     }
-  }, [showToast, stopAudio]);
+  }, [showToast, startLocalRecognition, stopAudio]);
 
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
       if (ev.ctrlKey && ev.code === "Space" && !settingsOpen && !permission) {
         ev.preventDefault();
-        if (recorderRef.current) stopRecording();
+        if (recorderRef.current || recognitionRef.current) stopRecording();
         else void startRecording();
       }
     };
@@ -418,6 +540,11 @@ export default function App() {
     () => () => {
       audioRef.current?.stop();
       streamRef.current?.getTracks().forEach((t) => t.stop());
+      try {
+        recognitionRef.current?.abort();
+      } catch {
+        /* ignorar */
+      }
     },
     [],
   );

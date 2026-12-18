@@ -11,7 +11,7 @@ XARMAN es una aplicación de escritorio para Windows que conversa contigo por te
 ## Características
 
 - **HUD estilo Jarvis**: núcleo animado en canvas que reacciona al estado del asistente (en espera, escuchando, procesando, ejecutando, hablando) + consola de chat con actividad de herramientas en tiempo real.
-- **Voz bidireccional**: dictado push-to-talk (mantén pulsado el micrófono o `Ctrl+Espacio`) con transcripción (STT) y respuestas habladas (TTS) con voz masculina configurable.
+- **Voz bidireccional sin claves obligatorias**: dictado push-to-talk (mantén pulsado el micrófono o `Ctrl+Espacio`) y respuestas habladas. Con clave de OpenAI usa su STT/TTS premium; sin ella funciona con la voz local de Edge/Windows (Web Speech API).
 - **Agente autónomo real**: bucle de *tool calling* (`planificar → ejecutar → observar → responder`) con modelo configurable, límite de pasos y manejo de errores.
 - **Multi-proveedor compatible OpenAI**: OpenAI, OpenCode Go (suscripción mensual), OpenCode Zen (modelos gratuitos y de pago) o cualquier endpoint propio (Ollama, LM Studio, OpenRouter…).
 - **Híbrido con OpenCode**: herramienta `delegate_to_opencode` para delegar tareas largas de programación/edición al CLI de OpenCode si está instalado.
@@ -107,7 +107,7 @@ flowchart LR
 
 ## Inicio rápido (Windows)
 
-**Requisitos:** Windows 10/11, [Node.js 20+](https://nodejs.org), Microsoft Edge y una API key de OpenAI (para chat y voz) o de OpenCode Zen.
+**Requisitos:** Windows 10/11, [Node.js 20+](https://nodejs.org), Microsoft Edge y una API key de **OpenCode Go** o **OpenCode Zen** para el chat (una clave de OpenAI es opcional y solo mejora la voz).
 
 1. Clona o descarga este repositorio.
 2. Haz doble clic en **`Instalar.bat`**. Esto instala dependencias, compila la interfaz y el servidor, y crea el acceso directo **XARMAN** en tu escritorio.
@@ -116,7 +116,7 @@ flowchart LR
 5. Escribe una orden o **mantén pulsado el micrófono** (`Ctrl+Espacio` también alterna el dictado) y habla.
 
 > La primera vez que uses el micrófono, Edge/Windows pedirá permiso; acéptalo una sola vez.
-> La voz (STT/TTS) usa siempre la clave de **OpenAI**; el chat puede usar cualquier proveedor.
+> El chat usa el proveedor que elijas (OpenCode Go, OpenCode Zen, OpenAI o custom). La **voz** usa OpenAI si tienes clave; si no, XARMAN dicta y habla con la voz local de Edge/Windows (Web Speech API, sin clave adicional).
 
 ### Ejecución manual (desarrollo)
 
