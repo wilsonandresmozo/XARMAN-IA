@@ -1,0 +1,109 @@
+/**
+ * Verificación directa de herramientas locales (sin LLM).
+ * Uso: npm run test:tools
+ */
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { Store } from "../server/src/state";
+import { executeTool } from "../server/src/tools";
+
+let failures = 0;
+function check(condition: boolean, label: string): void {
+  if (condition) console.log(`  ✓ ${label}`);
+  else {
+    failures++;
+    console.error(`  ✗ ${label}`);
+  }
+}
+
+async function main(): Promise<void> {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "xarman-tools-"));
+  const testDir = path.join(os.homedir(), "XarmanToolCheck");
+  const store = new Store(dataDir);
+  store.settings.opencode_command = "opencode-inexistente-xyz";
+
+  try {
+    const info = JSON.parse(await executeTool(store, "get_system_info", {}));
+    check(typeof info.sistema_operativo === "string", "get_system_info devuelve sistema operativo");
+    check(Array.isArray(info.discos) && info.discos.length > 0, "get_system_info detecta discos");
+
+    const listing = await executeTool(store, "list_directory", { path: "~" });
+    check(listing.includes("Carpeta:"), "list_directory lista la carpeta del usuario");
+
+    await executeTool(store, "write_text_file", {
+      path: "XarmanToolCheck/nota.txt",
+      content: "hola xarman",
+    });
+    const read = await executeTool(store, "read_text_file", { path: "XarmanToolCheck/nota.txt" });
+    check(read.includes("hola xarman"), "write_text_file + read_text_file funcionan");
+
+    const search = await executeTool(store, "search_files", {
+      query: "nota",
+      path: "XarmanToolCheck",
+    });
+    check(search.includes("nota.txt"), "search_files encuentra el archivo creado");
+
+    let blocked = false;
+    try {
+      await executeTool(store, "write_text_file", {
+        path: "C:\\Windows\\xarman-should-not-exist.txt",
+        content: "x",
+      });
+    } catch {
+      blocked = true;
+    }
+    check(blocked, "write_text_file bloquea rutas fuera de la carpeta del usuario");
+
+    const ps = await executeTool(store, "run_powershell", {
+      command: "Write-Output 'hola-xarman'",
+    });
+    check(
+      ps.includes("hola-xarman") && ps.includes("[exit code: 0]"),
+      "run_powershell ejecuta y captura salida",
+    );
+
+    const shot = await executeTool(store, "take_screenshot", {});
+    const shotPath = shot.replace("Captura guardada en: ", "").trim();
+    check(fs.existsSync(shotPath), "take_screenshot guarda una captura PNG");
+    try {
+      fs.unlinkSync(shotPath);
+    } catch {
+      /* ignorar */
+    }
+
+    await executeTool(store, "remember_fact", {
+      category: "identity",
+      key: "nombre",
+      value: "Wilson",
+    });
+    check(store.formatMemoryForPrompt().includes("Wilson"), "remember_fact guarda en memoria");
+
+    let opencodeMissing = false;
+    try {
+      await executeTool(store, "delegate_to_opencode", { goal: "hola" });
+    } catch (error) {
+      opencodeMissing = String(error).includes("no está instalado");
+    }
+    check(opencodeMissing, "delegate_to_opencode avisa si OpenCode CLI no está instalado");
+  } catch (error) {
+    failures++;
+    console.error("Error inesperado:", error);
+  } finally {
+    try {
+      fs.rmSync(testDir, { recursive: true, force: true });
+    } catch {
+      /* ignorar */
+    }
+    try {
+      fs.rmSync(dataDir, { recursive: true, force: true });
+    } catch {
+      /* ignorar */
+    }
+  }
+}
+
+main().then(() => {
+  console.log(failures === 0 ? "\nTOOLS OK ✓" : `\nTOOLS con ${failures} fallo(s) ✗`);
+  process.exit(failures === 0 ? 0 : 1);
+});

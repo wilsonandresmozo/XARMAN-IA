@@ -1,0 +1,565 @@
+import { useEffect, useState } from "react";
+import {
+  Brain,
+  Check,
+  Cpu,
+  KeyRound,
+  Loader2,
+  RefreshCw,
+  Save,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Volume2,
+  X,
+} from "lucide-react";
+import { api, errorMessage } from "../lib/api";
+import type {
+  AppSettings,
+  AuditEntry,
+  MemoryData,
+  ProviderId,
+  SettingsView,
+} from "../lib/types";
+
+export type SettingsTab = "settings" | "audit" | "memory";
+
+interface Props {
+  open: boolean;
+  initialTab?: SettingsTab;
+  view: SettingsView;
+  onClose: () => void;
+  onRefresh: () => Promise<void>;
+  onToast: (message: string) => void;
+}
+
+const VOICES: Array<{ id: string; label: string }> = [
+  { id: "onyx", label: "Onyx — masculina, profunda (recomendada)" },
+  { id: "ash", label: "Ash — masculina, clara" },
+  { id: "echo", label: "Echo — masculina, cálida" },
+  { id: "fable", label: "Fable — narrador" },
+  { id: "alloy", label: "Alloy — neutra" },
+  { id: "nova", label: "Nova — femenina, brillante" },
+  { id: "shimmer", label: "Shimmer — femenina, suave" },
+];
+
+const DECISION_LABELS: Record<string, string> = {
+  auto: "automática",
+  session_allow: "sesión",
+  allow_once: "permitida",
+  allow_always: "siempre (sesión)",
+  denied: "denegada",
+  timeout: "expirada",
+};
+
+export default function SettingsModal({
+  open,
+  initialTab = "settings",
+  view,
+  onClose,
+  onRefresh,
+  onToast,
+}: Props) {
+  const [tab, setTab] = useState<SettingsTab>(initialTab);
+  const [draft, setDraft] = useState<AppSettings>(view.settings);
+  const [saving, setSaving] = useState(false);
+  const [keyInputs, setKeyInputs] = useState<Record<ProviderId, string>>({
+    openai: "",
+    opencode: "",
+    custom: "",
+  });
+  const [keyBusy, setKeyBusy] = useState<ProviderId | null>(null);
+  const [audit, setAudit] = useState<AuditEntry[]>([]);
+  const [memory, setMemory] = useState<MemoryData>({ facts: {} });
+  const [loadingTab, setLoadingTab] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setDraft(view.settings);
+      setTab(initialTab);
+      setKeyInputs({ openai: "", opencode: "", custom: "" });
+    }
+  }, [open, initialTab, view.settings]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (tab === "audit") {
+      setLoadingTab(true);
+      api
+        .getAuditLog(150)
+        .then(setAudit)
+        .catch((e) => onToast(errorMessage(e)))
+        .finally(() => setLoadingTab(false));
+    } else if (tab === "memory") {
+      setLoadingTab(true);
+      api
+        .getMemory()
+        .then(setMemory)
+        .catch((e) => onToast(errorMessage(e)))
+        .finally(() => setLoadingTab(false));
+    }
+  }, [open, tab]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const preset = view.providers.find((p) => p.id === draft.provider);
+
+  function selectProvider(id: ProviderId) {
+    const next = view.providers.find((p) => p.id === id);
+    setDraft((d) => ({
+      ...d,
+      provider: id,
+      model: id === "custom" ? d.model : (next?.default_model ?? d.model),
+    }));
+  }
+
+  async function handleSaveKey(provider: ProviderId) {
+    const value = keyInputs[provider]?.trim();
+    if (!value) {
+      onToast("Pega primero la API key.");
+      return;
+    }
+    setKeyBusy(provider);
+    try {
+      await api.setSecret(provider, value);
+      setKeyInputs((k) => ({ ...k, [provider]: "" }));
+      await onRefresh();
+      onToast("Clave guardada y cifrada con DPAPI ✓");
+    } catch (e) {
+      onToast(errorMessage(e));
+    } finally {
+      setKeyBusy(null);
+    }
+  }
+
+  async function handleRemoveKey(provider: ProviderId) {
+    const label = view.providers.find((p) => p.id === provider)?.label ?? provider;
+    if (!window.confirm(`¿Eliminar la API key guardada de ${label}?`)) return;
+    setKeyBusy(provider);
+    try {
+      await api.removeSecret(provider);
+      await onRefresh();
+      onToast("Clave eliminada.");
+    } catch (e) {
+      onToast(errorMessage(e));
+    } finally {
+      setKeyBusy(null);
+    }
+  }
+
+  async function handleSaveSettings() {
+    setSaving(true);
+    try {
+      const saved = await api.saveSettings(draft);
+      setDraft(saved);
+      await onRefresh();
+      onToast("Ajustes guardados ✓");
+    } catch (e) {
+      onToast(errorMessage(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function refreshAudit() {
+    setLoadingTab(true);
+    try {
+      setAudit(await api.getAuditLog(150));
+    } catch (e) {
+      onToast(errorMessage(e));
+    } finally {
+      setLoadingTab(false);
+    }
+  }
+
+  async function handleDeleteFact(category: string, key: string) {
+    try {
+      const next = await api.deleteMemoryFact(category, key);
+      setMemory(next);
+      onToast("Recuerdo eliminado.");
+    } catch (e) {
+      onToast(errorMessage(e));
+    }
+  }
+
+  return (
+    <div
+      className="modal-backdrop"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="modal settings-modal" role="dialog" aria-modal="true">
+        <header className="settings-head">
+          <div className="settings-tabs">
+            <button
+              type="button"
+              className={`tab-btn ${tab === "settings" ? "active" : ""}`}
+              onClick={() => setTab("settings")}
+            >
+              <Cpu size={15} /> Ajustes
+            </button>
+            <button
+              type="button"
+              className={`tab-btn ${tab === "audit" ? "active" : ""}`}
+              onClick={() => setTab("audit")}
+            >
+              <ShieldCheck size={15} /> Auditoría
+            </button>
+            <button
+              type="button"
+              className={`tab-btn ${tab === "memory" ? "active" : ""}`}
+              onClick={() => setTab("memory")}
+            >
+              <Brain size={15} /> Memoria
+            </button>
+          </div>
+          <div className="settings-head-right">
+            <span className="version-chip">v{view.app_version}</span>
+            <button type="button" className="icon-btn" onClick={onClose} aria-label="Cerrar">
+              <X size={18} />
+            </button>
+          </div>
+        </header>
+
+        <div className="settings-body">
+          {tab === "settings" && (
+            <div className="settings-grid">
+              <section className="settings-card span-2">
+                <div className="card-title">
+                  <Sparkles size={16} /> Modelo y proveedor
+                </div>
+                <div className="provider-options">
+                  {view.providers.map((p) => (
+                    <button
+                      type="button"
+                      key={p.id}
+                      className={`provider-option ${draft.provider === p.id ? "active" : ""}`}
+                      onClick={() => selectProvider(p.id)}
+                    >
+                      <span className="provider-name">
+                        {p.label}
+                        {view.secrets[p.id] && (
+                          <span className="mini-badge ok">
+                            <Check size={11} /> clave
+                          </span>
+                        )}
+                      </span>
+                      <span className="provider-notes">{p.notes}</span>
+                    </button>
+                  ))}
+                </div>
+                <div className="field-row">
+                  <label className="field grow">
+                    <span>Modelo</span>
+                    <input
+                      list="model-suggestions"
+                      value={draft.model}
+                      onChange={(e) => setDraft({ ...draft, model: e.target.value })}
+                      placeholder={preset?.default_model || "nombre-del-modelo"}
+                      spellCheck={false}
+                    />
+                    <datalist id="model-suggestions">
+                      {preset?.suggested_models.map((m) => (
+                        <option key={m} value={m} />
+                      ))}
+                    </datalist>
+                  </label>
+                  {draft.provider === "custom" && (
+                    <label className="field grow">
+                      <span>URL base (compatible OpenAI)</span>
+                      <input
+                        value={draft.custom_base_url}
+                        onChange={(e) =>
+                          setDraft({ ...draft, custom_base_url: e.target.value })
+                        }
+                        placeholder="http://localhost:11434/v1"
+                        spellCheck={false}
+                      />
+                    </label>
+                  )}
+                </div>
+              </section>
+
+              <section className="settings-card span-2">
+                <div className="card-title">
+                  <KeyRound size={16} /> Claves API (cifradas con DPAPI de Windows)
+                </div>
+                <p className="card-hint">
+                  Las claves se guardan cifradas en tu equipo y nunca se muestran de vuelta ni se
+                  suben al repositorio. La voz usa siempre la clave de OpenAI.
+                </p>
+                <div className="secret-rows">
+                  {view.providers.map((p) => (
+                    <div className="secret-row" key={p.id}>
+                      <div className="secret-meta">
+                        <span className="secret-name">{p.label}</span>
+                        <span className={`status-pill ${view.secrets[p.id] ? "ok" : "off"}`}>
+                          {view.secrets[p.id] ? "Guardada" : "No configurada"}
+                        </span>
+                      </div>
+                      <div className="secret-controls">
+                        <input
+                          type="password"
+                          autoComplete="off"
+                          value={keyInputs[p.id]}
+                          onChange={(e) =>
+                            setKeyInputs((k) => ({ ...k, [p.id]: e.target.value }))
+                          }
+                          placeholder={
+                            view.secrets[p.id]
+                              ? "Pega una clave nueva para reemplazarla…"
+                              : "Pega tu API key…"
+                          }
+                          spellCheck={false}
+                        />
+                        <button
+                          type="button"
+                          className="btn small primary"
+                          disabled={keyBusy === p.id || !keyInputs[p.id]?.trim()}
+                          onClick={() => void handleSaveKey(p.id)}
+                        >
+                          {keyBusy === p.id ? (
+                            <Loader2 size={14} className="spin" />
+                          ) : (
+                            <Save size={14} />
+                          )}{" "}
+                          Guardar
+                        </button>
+                        {view.secrets[p.id] && (
+                          <button
+                            type="button"
+                            className="btn small ghost danger-text"
+                            disabled={keyBusy === p.id}
+                            onClick={() => void handleRemoveKey(p.id)}
+                            title="Eliminar clave"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+
+              <section className="settings-card">
+                <div className="card-title">
+                  <Volume2 size={16} /> Voz
+                </div>
+                <label className="toggle-row">
+                  <input
+                    type="checkbox"
+                    checked={draft.voice_enabled}
+                    onChange={(e) => setDraft({ ...draft, voice_enabled: e.target.checked })}
+                  />
+                  <span>
+                    <strong>Voz activada</strong>
+                    <small>Dictado con micrófono (STT) y respuestas habladas (TTS).</small>
+                  </span>
+                </label>
+                <label className="field">
+                  <span>Voz de Xarman</span>
+                  <select
+                    value={draft.voice_name}
+                    onChange={(e) => setDraft({ ...draft, voice_name: e.target.value })}
+                  >
+                    {VOICES.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <div className="field-row">
+                  <label className="field grow">
+                    <span>Modelo STT</span>
+                    <input
+                      value={draft.stt_model}
+                      onChange={(e) => setDraft({ ...draft, stt_model: e.target.value })}
+                      spellCheck={false}
+                    />
+                  </label>
+                  <label className="field grow">
+                    <span>Modelo TTS</span>
+                    <input
+                      value={draft.tts_model}
+                      onChange={(e) => setDraft({ ...draft, tts_model: e.target.value })}
+                      spellCheck={false}
+                    />
+                  </label>
+                </div>
+              </section>
+
+              <section className="settings-card">
+                <div className="card-title">
+                  <ShieldCheck size={16} /> Agente y seguridad
+                </div>
+                <label className="field">
+                  <span>Máximo de pasos por tarea: {draft.max_steps}</span>
+                  <input
+                    type="range"
+                    min={1}
+                    max={25}
+                    value={draft.max_steps}
+                    onChange={(e) =>
+                      setDraft({ ...draft, max_steps: Number(e.target.value) })
+                    }
+                  />
+                </label>
+                <label className="field">
+                  <span>Comando de OpenCode CLI (delegación)</span>
+                  <input
+                    value={draft.opencode_command}
+                    onChange={(e) =>
+                      setDraft({ ...draft, opencode_command: e.target.value })
+                    }
+                    placeholder="opencode"
+                    spellCheck={false}
+                  />
+                </label>
+                <p className="card-hint">
+                  Las herramientas seguras se ejecutan solas; las que escriben archivos piden
+                  confirmación (recordable en la sesión) y PowerShell siempre se confirma.
+                </p>
+              </section>
+
+              <section className="settings-card span-2">
+                <div className="card-title">
+                  <Brain size={16} /> Personalidad extra
+                </div>
+                <label className="field">
+                  <span>Instrucciones personalizadas (opcional)</span>
+                  <textarea
+                    rows={3}
+                    value={draft.custom_instructions}
+                    onChange={(e) =>
+                      setDraft({ ...draft, custom_instructions: e.target.value })
+                    }
+                    placeholder="Ej.: llámame Wilson, avísame antes de abrir el navegador, responde con humor sutil…"
+                  />
+                </label>
+              </section>
+
+              <div className="settings-footer span-2">
+                <button type="button" className="btn ghost" onClick={onClose}>
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  className="btn primary"
+                  disabled={saving}
+                  onClick={() => void handleSaveSettings()}
+                >
+                  {saving ? <Loader2 size={16} className="spin" /> : <Save size={16} />}{" "}
+                  Guardar ajustes
+                </button>
+              </div>
+            </div>
+          )}
+
+          {tab === "audit" && (
+            <div className="panel-tab">
+              <div className="panel-tab-head">
+                <div>
+                  <h3>Registro de auditoría</h3>
+                  <p>Cada herramienta ejecutada por Xarman queda registrada aquí.</p>
+                </div>
+                <button
+                  type="button"
+                  className="btn small secondary"
+                  onClick={() => void refreshAudit()}
+                  disabled={loadingTab}
+                >
+                  <RefreshCw size={14} className={loadingTab ? "spin" : ""} /> Actualizar
+                </button>
+              </div>
+              {loadingTab && audit.length === 0 ? (
+                <div className="empty-state">
+                  <Loader2 className="spin" size={20} /> Cargando…
+                </div>
+              ) : audit.length === 0 ? (
+                <div className="empty-state">
+                  Aún no hay acciones registradas. Pídele algo a Xarman, señor.
+                </div>
+              ) : (
+                <div className="audit-list">
+                  {audit.map((entry, index) => (
+                    <div className="audit-row" key={`${entry.ts}-${index}`}>
+                      <div className="audit-line">
+                        <span className={`dot ${entry.ok ? "ok" : "bad"}`} />
+                        <strong>{entry.tool}</strong>
+                        <span className={`risk-badge small ${entry.risk}`}>{entry.risk}</span>
+                        <span className="audit-decision">
+                          {DECISION_LABELS[entry.decision] ?? entry.decision}
+                        </span>
+                        <span className="audit-time">
+                          {new Date(entry.ts).toLocaleString("es-CO")} · {entry.duration_ms} ms
+                        </span>
+                      </div>
+                      <div className="audit-args">args: {entry.args}</div>
+                      <div className="audit-output">{entry.output}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === "memory" && (
+            <div className="panel-tab">
+              <div className="panel-tab-head">
+                <div>
+                  <h3>Memoria a largo plazo</h3>
+                  <p>Datos que Xarman recuerda de ti y usa para personalizar sus respuestas.</p>
+                </div>
+              </div>
+              {loadingTab ? (
+                <div className="empty-state">
+                  <Loader2 className="spin" size={20} /> Cargando…
+                </div>
+              ) : Object.keys(memory.facts).length === 0 ? (
+                <div className="empty-state">
+                  Xarman todavía no recuerda nada. Cuéntale algo sobre ti y lo guardará.
+                </div>
+              ) : (
+                <div className="memory-groups">
+                  {Object.entries(memory.facts).map(([category, facts]) => (
+                    <div className="memory-group" key={category}>
+                      <div className="memory-cat">{category}</div>
+                      {Object.entries(facts).map(([key, value]) => (
+                        <div className="memory-row" key={key}>
+                          <div>
+                            <span className="memory-key">{key}</span>
+                            <span className="memory-value">{value}</span>
+                          </div>
+                          <button
+                            type="button"
+                            className="icon-btn small danger-text"
+                            title="Olvidar"
+                            onClick={() => void handleDeleteFact(category, key)}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,155 @@
+import type {
+  AgentEvent,
+  AppSettings,
+  AuditEntry,
+  ChatReply,
+  MemoryData,
+  PermissionDecision,
+  PermissionRequest,
+  ProviderId,
+  SecretStatus,
+  SettingsView,
+  SpeechOut,
+} from "./types";
+
+declare global {
+  interface Window {
+    __XARMAN_TOKEN__?: string;
+  }
+}
+
+function token(): string {
+  return window.__XARMAN_TOKEN__ ?? "";
+}
+
+async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const res = await fetch(path, {
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      "X-Xarman-Token": token(),
+      ...(options.headers ?? {}),
+    },
+  });
+  const text = await res.text();
+  let data: unknown = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = null;
+    }
+  }
+  if (!res.ok) {
+    const message =
+      data && typeof data === "object" && "error" in data
+        ? String((data as { error: unknown }).error)
+        : `Error ${res.status}`;
+    throw new Error(message);
+  }
+  return data as T;
+}
+
+/**
+ * Capa única de comunicación con el backend local (Node.js en 127.0.0.1).
+ * Las API keys viajan solo al backend para cifrarse con DPAPI (Windows) y nunca se devuelven.
+ */
+export const api = {
+  getSettings: () => request<SettingsView>("/api/settings"),
+  saveSettings: (settings: AppSettings) =>
+    request<AppSettings>("/api/settings", {
+      method: "POST",
+      body: JSON.stringify(settings),
+    }),
+  setSecret: (provider: ProviderId, value: string) =>
+    request<{ ok: true }>("/api/secret", {
+      method: "POST",
+      body: JSON.stringify({ provider, value }),
+    }),
+  removeSecret: (provider: ProviderId) =>
+    request<{ ok: true }>(`/api/secret/${provider}`, { method: "DELETE" }),
+  getSecretStatus: () => request<SecretStatus>("/api/secret-status"),
+  chatSend: (text: string) =>
+    request<ChatReply>("/api/chat", {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    }),
+  newConversation: () =>
+    request<{ ok: true }>("/api/conversation/new", { method: "POST" }),
+  getHistory: () =>
+    request<Array<{ role: string; content: string }>>("/api/history"),
+  respondPermission: (id: string, decision: PermissionDecision) =>
+    request<{ ok: true }>("/api/permission", {
+      method: "POST",
+      body: JSON.stringify({ id, decision }),
+    }),
+  getAuditLog: (limit = 150) =>
+    request<AuditEntry[]>(`/api/audit?limit=${limit}`),
+  getMemory: () => request<MemoryData>("/api/memory"),
+  deleteMemoryFact: (category: string, key: string) =>
+    request<MemoryData>(
+      `/api/memory/${encodeURIComponent(category)}/${encodeURIComponent(key)}`,
+      { method: "DELETE" },
+    ),
+  transcribeAudio: (audioBase64: string, mime: string) =>
+    request<{ text: string }>("/api/voice/transcribe", {
+      method: "POST",
+      body: JSON.stringify({ audioBase64, mime }),
+    }),
+  synthesizeSpeech: (text: string) =>
+    request<SpeechOut>("/api/voice/speech", {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    }),
+};
+
+/**
+ * Único stream SSE para eventos del agente y solicitudes de permiso.
+ */
+export function connectEventStream(handlers: {
+  onAgentEvent: (event: AgentEvent) => void;
+  onPermissionRequest: (request: PermissionRequest) => void;
+  onPermissionResolved?: (payload: { id: string; reason: string }) => void;
+  onConnectionChange?: (connected: boolean) => void;
+}): () => void {
+  const source = new EventSource(
+    `/api/events?token=${encodeURIComponent(token())}`,
+  );
+
+  source.addEventListener("agent-event", (ev) => {
+    try {
+      handlers.onAgentEvent(JSON.parse((ev as MessageEvent).data));
+    } catch {
+      /* ignorar evento malformado */
+    }
+  });
+
+  source.addEventListener("permission-request", (ev) => {
+    try {
+      handlers.onPermissionRequest(JSON.parse((ev as MessageEvent).data));
+    } catch {
+      /* ignorar evento malformado */
+    }
+  });
+
+  source.addEventListener("permission-resolved", (ev) => {
+    try {
+      handlers.onPermissionResolved?.(
+        JSON.parse((ev as MessageEvent).data) as { id: string; reason: string },
+      );
+    } catch {
+      /* ignorar evento malformado */
+    }
+  });
+
+  source.onopen = () => handlers.onConnectionChange?.(true);
+  source.onerror = () => handlers.onConnectionChange?.(false);
+
+  return () => source.close();
+}
+
+export function errorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === "string") return error;
+  return "Ocurrió un error inesperado.";
+}

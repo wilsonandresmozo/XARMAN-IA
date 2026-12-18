@@ -1,0 +1,33 @@
+{
+  "name": "xarman",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Xarman — asistente personal de escritorio con IA, voz y control autónomo del PC.",
+  "type": "module",
+  "main": "server-dist/index.cjs",
+  "scripts": {
+    "dev": "vite",
+    "build:ui": "tsc --noEmit && vite build",
+    "build:server": "esbuild server/src/index.ts --bundle --platform=node --format=cjs --target=node20 --outfile=server-dist/index.cjs",
+    "build": "npm run build:ui && npm run build:server",
+    "start": "node server-dist/index.cjs",
+    "desktop": "npm run build && node server-dist/index.cjs",
+    "typecheck": "tsc --noEmit && tsc -p server/tsconfig.json --noEmit",
+    "test:e2e": "node tests/e2e-mock.mjs",
+    "test:tools": "esbuild tests/tools-check.ts --bundle --platform=node --format=cjs --target=node20 --outfile=server-dist/tools-check.cjs && node server-dist/tools-check.cjs"
+  },
+  "dependencies": {
+    "lucide-react": "^0.468.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "esbuild": "^0.24.0",
+    "typescript": "^5.6.3",
+    "vite": "^6.0.3"
+  }
+}

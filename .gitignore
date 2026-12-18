@@ -1,0 +1,29 @@
+# Dependencias y compilados
+node_modules/
+dist/
+server-dist/
+src-tauri/target/
+src-tauri/gen/
+
+# Secretos y configuración local (NUNCA subir al repo)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+api_keys.json
+secrets.json
+*.log
+
+# Python (por si se agregan herramientas/sidecars en el futuro)
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Sistema / editores
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json

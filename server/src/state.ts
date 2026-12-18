@@ -1,0 +1,409 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+export type ProviderId = "openai" | "opencode" | "custom";
+
+export interface AppSettings {
+  provider: ProviderId;
+  model: string;
+  custom_base_url: string;
+  voice_enabled: boolean;
+  voice_name: string;
+  stt_model: string;
+  tts_model: string;
+  max_steps: number;
+  opencode_command: string;
+  custom_instructions: string;
+}
+
+export interface ProviderPreset {
+  id: ProviderId;
+  label: string;
+  base_url: string;
+  default_model: string;
+  suggested_models: string[];
+  secret_name: string;
+  notes: string;
+}
+
+export interface SecretStatus {
+  openai: boolean;
+  opencode: boolean;
+  custom: boolean;
+}
+
+export interface SettingsView {
+  settings: AppSettings;
+  secrets: SecretStatus;
+  providers: ProviderPreset[];
+  app_version: string;
+}
+
+export interface MemoryData {
+  facts: Record<string, Record<string, string>>;
+}
+
+export const APP_VERSION = "0.1.0";
+export const MEMORY_CATEGORIES = [
+  "identity",
+  "preferences",
+  "projects",
+  "relationships",
+  "wishes",
+  "notes",
+];
+const MAX_FACTS = 60;
+const MAX_VALUE_LEN = 300;
+
+export function defaultSettings(): AppSettings {
+  return {
+    provider: "openai",
+    model: "gpt-4.1",
+    custom_base_url: "",
+    voice_enabled: true,
+    voice_name: "onyx",
+    stt_model: "gpt-4o-mini-transcribe",
+    tts_model: "gpt-4o-mini-tts",
+    max_steps: 12,
+    opencode_command: "opencode",
+    custom_instructions: "",
+  };
+}
+
+export function normalizeSettings(input: Partial<AppSettings> | null | undefined): AppSettings {
+  const base = defaultSettings();
+  const src = input ?? {};
+  const provider = String(src.provider ?? base.provider).trim().toLowerCase();
+  const safeProvider: ProviderId =
+    provider === "opencode" || provider === "custom" || provider === "openai"
+      ? provider
+      : "openai";
+  const maxStepsRaw = Number(src.max_steps ?? base.max_steps);
+  const maxSteps = Number.isFinite(maxStepsRaw)
+    ? Math.min(25, Math.max(1, Math.round(maxStepsRaw)))
+    : base.max_steps;
+  return {
+    provider: safeProvider,
+    model: String(src.model ?? base.model).trim().slice(0, 120),
+    custom_base_url: String(src.custom_base_url ?? base.custom_base_url)
+      .trim()
+      .replace(/\/+$/, "")
+      .slice(0, 300),
+    voice_enabled: src.voice_enabled !== false,
+    voice_name: (String(src.voice_name ?? base.voice_name).trim().toLowerCase() || "onyx").slice(0, 40),
+    stt_model: (String(src.stt_model ?? base.stt_model).trim() || base.stt_model).slice(0, 80),
+    tts_model: (String(src.tts_model ?? base.tts_model).trim() || base.tts_model).slice(0, 80),
+    max_steps: maxSteps,
+    opencode_command: (String(src.opencode_command ?? base.opencode_command).trim() || "opencode").slice(0, 120),
+    custom_instructions: String(src.custom_instructions ?? base.custom_instructions).trim().slice(0, 2000),
+  };
+}
+
+export function providerPresets(): ProviderPreset[] {
+  return [
+    {
+      id: "openai",
+      label: "OpenAI",
+      base_url: "https://api.openai.com/v1",
+      default_model: "gpt-4.1",
+      suggested_models: ["gpt-4.1", "gpt-4.1-mini", "gpt-4o", "gpt-4o-mini", "o4-mini"],
+      secret_name: "openai_api_key",
+      notes:
+        "Chat, voz (STT/TTS) y visión. También se usa para la voz si eliges otro proveedor de chat.",
+    },
+    {
+      id: "opencode",
+      label: "OpenCode Zen",
+      base_url: "https://opencode.ai/zen/v1",
+      default_model: "deepseek-v4.1-flash-free",
+      suggested_models: [
+        "deepseek-v4.1-flash-free",
+        "muse-ember-1.1-free",
+        "big-pickle",
+        "nemotron-3.5-super-vl-free",
+        "deepseek-v4-pro",
+        "kimi-k3",
+        "claude-haiku-5-5",
+      ],
+      secret_name: "opencode_api_key",
+      notes:
+        "API compatible con OpenAI. Incluye modelos gratuitos y de pago; ideal para el agente autónomo.",
+    },
+    {
+      id: "custom",
+      label: "Otro (compatible OpenAI)",
+      base_url: "",
+      default_model: "",
+      suggested_models: [],
+      secret_name: "custom_api_key",
+      notes:
+        "Cualquier endpoint /chat/completions compatible con OpenAI (Ollama, LM Studio, OpenRouter, etc.).",
+    },
+  ];
+}
+
+export function keyNameFor(provider: string): string | null {
+  switch (provider) {
+    case "openai":
+      return "openai_api_key";
+    case "opencode":
+      return "opencode_api_key";
+    case "custom":
+      return "custom_api_key";
+    default:
+      return null;
+  }
+}
+
+export function defaultDataDir(): string {
+  if (process.env.XARMAN_DATA_DIR) return process.env.XARMAN_DATA_DIR;
+  const appData = process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
+  return path.join(appData, "Xarman");
+}
+
+// ---------------------------------------------------------------------------
+// Secretos cifrados con DPAPI de Windows (CurrentUser).
+// Se guardan como blob cifrado en secrets.dat; nunca en texto plano ni en git.
+// ---------------------------------------------------------------------------
+
+function dpapiProtect(plain: string): string {
+  const script =
+    "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Security; " +
+    "$raw=[Console]::In.ReadToEnd(); " +
+    "$b=[Text.Encoding]::UTF8.GetBytes($raw); " +
+    "$e=[Security.Cryptography.ProtectedData]::Protect($b,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser); " +
+    "[Console]::Out.Write([Convert]::ToBase64String($e))";
+  return execFileSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], {
+    input: plain,
+    encoding: "utf8",
+    windowsHide: true,
+    timeout: 20000,
+  }).trim();
+}
+
+function dpapiUnprotect(encryptedBase64: string): string {
+  const script =
+    "$ErrorActionPreference='Stop'; Add-Type -AssemblyName System.Security; " +
+    "$raw=[Console]::In.ReadToEnd().Trim(); " +
+    "$e=[Convert]::FromBase64String($raw); " +
+    "$b=[Security.Cryptography.ProtectedData]::Unprotect($e,$null,[Security.Cryptography.DataProtectionScope]::CurrentUser); " +
+    "[Console]::OutputEncoding=[Text.Encoding]::UTF8; " +
+    "[Console]::Out.Write([Text.Encoding]::UTF8.GetString($b))";
+  return execFileSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], {
+    input: encryptedBase64,
+    encoding: "utf8",
+    windowsHide: true,
+    timeout: 20000,
+  }).trim();
+}
+
+export class SecretStore {
+  private readonly file: string;
+  private readonly cache = new Map<string, string>();
+
+  constructor(dataDir: string) {
+    this.file = path.join(dataDir, "secrets.dat");
+  }
+
+  private readRaw(): Record<string, string> {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(this.file, "utf8"));
+      if (parsed && typeof parsed === "object") return parsed as Record<string, string>;
+    } catch {
+      /* archivo inexistente o corrupto */
+    }
+    return {};
+  }
+
+  private writeRaw(data: Record<string, string>): void {
+    fs.writeFileSync(this.file, JSON.stringify(data, null, 2), { encoding: "utf8", mode: 0o600 });
+  }
+
+  get(account: string): string | null {
+    const cached = this.cache.get(account);
+    if (cached !== undefined) return cached || null;
+    const raw = this.readRaw()[account];
+    if (!raw) return null;
+    try {
+      const plain = dpapiUnprotect(raw);
+      this.cache.set(account, plain);
+      return plain || null;
+    } catch {
+      return null;
+    }
+  }
+
+  set(account: string, value: string): void {
+    const raw = this.readRaw();
+    raw[account] = dpapiProtect(value);
+    this.writeRaw(raw);
+    this.cache.set(account, value);
+  }
+
+  delete(account: string): void {
+    const raw = this.readRaw();
+    if (account in raw) {
+      delete raw[account];
+      this.writeRaw(raw);
+    }
+    this.cache.delete(account);
+  }
+
+  status(): SecretStatus {
+    return {
+      openai: Boolean(this.get("openai_api_key")),
+      opencode: Boolean(this.get("opencode_api_key")),
+      custom: Boolean(this.get("custom_api_key")),
+    };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Almacén local: ajustes, historial, memoria y auditoría (JSON / JSONL)
+// ---------------------------------------------------------------------------
+
+export interface AuditEntry {
+  ts: string;
+  tool: string;
+  args: string;
+  risk: string;
+  decision: string;
+  ok: boolean;
+  output: string;
+  duration_ms: number;
+}
+
+export class Store {
+  readonly dataDir: string;
+  readonly secrets: SecretStore;
+  settings: AppSettings;
+  history: unknown[];
+  memory: MemoryData;
+
+  constructor(dataDir: string = defaultDataDir()) {
+    this.dataDir = dataDir;
+    fs.mkdirSync(dataDir, { recursive: true });
+    this.secrets = new SecretStore(dataDir);
+    this.settings = this.loadSettings();
+    const historyRaw = this.loadJson(path.join(dataDir, "history.json"), []);
+    this.history = Array.isArray(historyRaw) ? (historyRaw as unknown[]) : [];
+    this.memory = this.loadMemory();
+  }
+
+  private loadJson(file: string, fallback: unknown): unknown {
+    try {
+      return JSON.parse(fs.readFileSync(file, "utf8"));
+    } catch {
+      return fallback;
+    }
+  }
+
+  private loadSettings(): AppSettings {
+    const raw = this.loadJson(path.join(this.dataDir, "settings.json"), null);
+    return normalizeSettings(raw as Partial<AppSettings> | null);
+  }
+
+  private loadMemory(): MemoryData {
+    const raw = this.loadJson(path.join(this.dataDir, "memory.json"), null) as MemoryData | null;
+    if (raw && typeof raw === "object" && raw.facts && typeof raw.facts === "object") {
+      return { facts: raw.facts };
+    }
+    return { facts: {} };
+  }
+
+  saveSettings(): void {
+    fs.writeFileSync(
+      path.join(this.dataDir, "settings.json"),
+      JSON.stringify(this.settings, null, 2),
+      "utf8",
+    );
+  }
+
+  saveHistory(): void {
+    fs.writeFileSync(
+      path.join(this.dataDir, "history.json"),
+      JSON.stringify(this.history),
+      "utf8",
+    );
+  }
+
+  saveMemory(): void {
+    fs.writeFileSync(
+      path.join(this.dataDir, "memory.json"),
+      JSON.stringify(this.memory, null, 2),
+      "utf8",
+    );
+  }
+
+  auditPath(): string {
+    return path.join(this.dataDir, "audit.jsonl");
+  }
+
+  appendAudit(entry: AuditEntry): void {
+    try {
+      fs.appendFileSync(this.auditPath(), JSON.stringify(entry) + "\n", "utf8");
+    } catch {
+      /* no interrumpir la tarea por un fallo de auditoría */
+    }
+  }
+
+  readAudit(limit = 150): AuditEntry[] {
+    try {
+      const lines = fs.readFileSync(this.auditPath(), "utf8").split(/\r?\n/).filter(Boolean);
+      const entries: AuditEntry[] = [];
+      for (const line of lines) {
+        try {
+          entries.push(JSON.parse(line) as AuditEntry);
+        } catch {
+          /* ignorar línea corrupta */
+        }
+      }
+      return entries.slice(-Math.min(500, Math.max(1, limit))).reverse();
+    } catch {
+      return [];
+    }
+  }
+
+  countFacts(): number {
+    return Object.values(this.memory.facts).reduce((acc, group) => acc + Object.keys(group).length, 0);
+  }
+
+  rememberFact(category: string, key: string, value: string): boolean {
+    const cat = MEMORY_CATEGORIES.includes(category) ? category : "notes";
+    const cleanKey = String(key)
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "_")
+      .replace(/^_+|_+$/g, "")
+      .slice(0, 48);
+    const cleanValue = String(value).trim().slice(0, MAX_VALUE_LEN);
+    if (!cleanKey || !cleanValue) return false;
+    const group = (this.memory.facts[cat] ??= {});
+    if (!(cleanKey in group) && this.countFacts() >= MAX_FACTS) return false;
+    group[cleanKey] = cleanValue;
+    this.saveMemory();
+    return true;
+  }
+
+  removeFact(category: string, key: string): boolean {
+    const group = this.memory.facts[category];
+    if (!group) return false;
+    const removed = delete group[key];
+    if (Object.keys(group).length === 0) delete this.memory.facts[category];
+    if (removed) this.saveMemory();
+    return removed;
+  }
+
+  formatMemoryForPrompt(): string {
+    const lines: string[] = [];
+    for (const [category, group] of Object.entries(this.memory.facts)) {
+      for (const [key, value] of Object.entries(group)) {
+        lines.push(`- [${category}] ${key}: ${value}`);
+      }
+    }
+    if (lines.length === 0) return "";
+    return "Hechos recordados sobre el usuario (úsalos solo si son relevantes):\n" + lines.join("\n");
+  }
+}

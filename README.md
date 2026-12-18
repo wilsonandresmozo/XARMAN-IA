@@ -1,0 +1,243 @@
+# XARMAN
+
+**Asistente personal de escritorio con IA, voz y control autónomo del PC — al estilo Jarvis.**
+
+XARMAN es una aplicación de escritorio para Windows que conversa contigo por texto o voz, ejecuta acciones reales en tu equipo (abrir aplicaciones, leer y escribir archivos, ejecutar PowerShell, tomar capturas, recordar hechos) y puede delegar tareas complejas a agentes autónomos como OpenCode. Todo con **permisos por niveles, sandbox de archivos, cifrado de claves y auditoría de cada acción**.
+
+> Proyecto personal de **Wilson Andres Mozo** — pensado también como pieza de portafolio.
+
+---
+
+## Características
+
+- **HUD estilo Jarvis**: núcleo animado en canvas que reacciona al estado del asistente (en espera, escuchando, procesando, ejecutando, hablando) + consola de chat con actividad de herramientas en tiempo real.
+- **Voz bidireccional**: dictado push-to-talk (mantén pulsado el micrófono o `Ctrl+Espacio`) con transcripción (STT) y respuestas habladas (TTS) con voz masculina configurable.
+- **Agente autónomo real**: bucle de *tool calling* (`planificar → ejecutar → observar → responder`) con modelo configurable, límite de pasos y manejo de errores.
+- **Multi-proveedor compatible OpenAI**: OpenAI, OpenCode Zen (modelos gratuitos y de pago) o cualquier endpoint propio (Ollama, LM Studio, OpenRouter…).
+- **Híbrido con OpenCode**: herramienta `delegate_to_opencode` para delegar tareas largas de programación/edición al CLI de OpenCode si está instalado.
+- **Permisos por riesgo**:
+  - 🟢 `safe`: lectura o acciones inocuas → se ejecutan automáticamente.
+  - 🟡 `confirm`: modifican archivos o lanzan agentes → confirmación (se puede recordar durante la sesión).
+  - 🔴 `danger`: PowerShell → **siempre** confirmación individual, nunca se recuerda.
+- **Sandbox de archivos**: todas las rutas se resuelven con `realpath` y se bloquea cualquier acceso fuera de la carpeta del usuario.
+- **Seguridad de secretos**: API keys cifradas con **DPAPI de Windows** (CurrentUser), nunca se devuelven al frontend ni se guardan en el repositorio.
+- **Auditoría y memoria**: registro JSONL de cada herramienta ejecutada (decisión, duración, resultado) y memoria persistente del usuario editable desde la UI.
+- **Arranque con un clic**: `Instalar.bat` + acceso directo `XARMAN` en el escritorio (sin consola, sin copiar comandos).
+
+---
+
+## Arquitectura
+
+```mermaid
+flowchart LR
+    subgraph UI["Interfaz (React + TypeScript + Vite)"]
+        HUD[HUD Canvas]
+        CHAT[Consola / Chat]
+        VOZ[Mic + TTS]
+        MOD[Permisos / Ajustes / Auditoría]
+    end
+
+    subgraph CORE["Núcleo local (Node.js 20+, 127.0.0.1)"]
+        HTTP[Servidor HTTP + SSE]
+        AG[Agente: bucle de herramientas]
+        PERM[Permisos + Auditoría]
+        TOOLS[Herramientas del sistema]
+        SEC[Secretos DPAPI]
+        LLM[Cliente LLM compatible OpenAI]
+    end
+
+    subgraph EXT["Servicios externos"]
+        OAI[OpenAI: chat + voz]
+        OC[OpenCode Zen / OpenCode CLI]
+    end
+
+    UI -->|fetch + token de sesión / SSE| HTTP
+    HTTP --> AG
+    AG --> PERM --> TOOLS
+    AG --> LLM
+    HTTP --> SEC
+    LLM --> OAI
+    LLM --> OC
+    TOOLS --> PC[(Tu PC: apps, archivos, PowerShell, pantalla)]
+```
+
+**Flujo de una orden**
+
+1. El usuario escribe o dicta una orden (el audio se transcribe en el backend → texto).
+2. El backend arma el prompt de sistema (identidad Xarman + fecha + memoria + instrucciones personalizadas) y llama al modelo con las herramientas disponibles.
+3. Si el modelo pide una herramienta, el backend la clasifica por riesgo:
+   - segura → se ejecuta;
+   - confirmable/peligrosa → emite `permission-request` por SSE y espera la decisión del usuario en la UI (máx. 3 min);
+   - denegada/expirada → se devuelve como resultado al modelo para que responda con naturalidad.
+4. Cada ejecución se registra en `audit.jsonl`.
+5. El resultado vuelve al modelo, que decide continuar con otra herramienta o responder.
+6. La respuesta final se muestra en la consola y, si la voz está activa, se sintetiza y reproduce.
+
+**Herramientas incluidas**
+
+| Herramienta | Riesgo | Qué hace |
+| --- | --- | --- |
+| `get_system_info` | 🟢 safe | OS, CPU, RAM, discos, uptime y hora local reales. |
+| `open_application` | 🟢 safe | Abre una app de Windows (`notepad`, `chrome`, `explorer`…). |
+| `open_url` | 🟢 safe | Abre una URL http/https en el navegador. |
+| `list_directory` | 🟢 safe | Lista una carpeta dentro del home. |
+| `read_text_file` | 🟢 safe | Lee un archivo de texto (máx. 24 000 caracteres). |
+| `search_files` | 🟢 safe | Búsqueda recursiva por nombre dentro del home. |
+| `take_screenshot` | 🟢 safe | Captura la pantalla principal en `Imágenes/Xarman`. |
+| `remember_fact` | 🟢 safe | Guarda un hecho duradero en la memoria. |
+| `write_text_file` | 🟡 confirm | Crea/sobrescribe archivos dentro del home. |
+| `delegate_to_opencode` | 🟡 confirm | Delega una tarea al CLI de OpenCode. |
+| `run_powershell` | 🔴 danger | Ejecuta PowerShell con timeout y salida capturada. |
+
+---
+
+## Stack tecnológico
+
+| Capa | Tecnología |
+| --- | --- |
+| Interfaz | React 18, TypeScript, Vite 6, `lucide-react`, Canvas 2D |
+| Backend local | Node.js 20+, HTTP nativo, SSE, `fetch` |
+| Ventana de escritorio | Microsoft Edge en modo app (`--app`), sin barra de direcciones |
+| Secretos | Windows DPAPI (`System.Security.Cryptography.ProtectedData`, CurrentUser) |
+| Voz | OpenAI Audio API (`gpt-4o-mini-transcribe` + `gpt-4o-mini-tts`) |
+| Modelos de chat | OpenAI, OpenCode Zen o endpoint compatible OpenAI |
+| Pruebas | Prueba E2E con LLM simulado + verificación de herramientas |
+
+---
+
+## Inicio rápido (Windows)
+
+**Requisitos:** Windows 10/11, [Node.js 20+](https://nodejs.org), Microsoft Edge y una API key de OpenAI (para chat y voz) o de OpenCode Zen.
+
+1. Clona o descarga este repositorio.
+2. Haz doble clic en **`Instalar.bat`**. Esto instala dependencias, compila la interfaz y el servidor, y crea el acceso directo **XARMAN** en tu escritorio.
+3. Haz doble clic en el icono **XARMAN** del escritorio.
+4. En **Ajustes**, pega tu API key y pulsa **Guardar** (se cifra con DPAPI).
+5. Escribe una orden o **mantén pulsado el micrófono** (`Ctrl+Espacio` también alterna el dictado) y habla.
+
+> La primera vez que uses el micrófono, Edge/Windows pedirá permiso; acéptalo una sola vez.
+> La voz (STT/TTS) usa siempre la clave de **OpenAI**; el chat puede usar cualquier proveedor.
+
+### Ejecución manual (desarrollo)
+
+```powershell
+npm install
+npm run build        # compila interfaz (dist/) y servidor (server-dist/)
+npm run start        # inicia el servidor y abre la ventana de Xarman
+# o bien:
+npm run desktop      # build + start en un solo paso
+.\Xarman.bat         # modo consola con logs visibles
+```
+
+Variables de entorno opcionales: `XARMAN_PORT` (por defecto `4765`), `XARMAN_DATA_DIR` (por defecto `%APPDATA%\Xarman`), `XARMAN_NO_OPEN=1` (no abre la ventana).
+
+---
+
+## Configuración
+
+### Proveedores de chat
+
+| Proveedor | URL base | Modelo por defecto | Notas |
+| --- | --- | --- | --- |
+| OpenAI | `https://api.openai.com/v1` | `gpt-4.1` | El modelo es editable; también aporta la voz. |
+| OpenCode Zen | `https://opencode.ai/zen/v1` | `deepseek-v4.1-flash-free` | Modelos gratuitos y de pago; ideal para el agente. |
+| Custom | La que indiques | — | Cualquier API `/chat/completions` compatible con OpenAI. |
+
+### OpenCode híbrido (opcional)
+
+Si instalas el CLI de OpenCode y lo tienes en el `PATH`, Xarman puede delegarle tareas largas (crear una app, refactorizar un proyecto…) mediante `delegate_to_opencode`. El comando se configura en **Ajustes → Agente y seguridad**.
+
+### Datos locales
+
+Todo se guarda en `%APPDATA%\Xarman`:
+
+| Archivo | Contenido |
+| --- | --- |
+| `settings.json` | Proveedor, modelo, voz, límite de pasos… (sin secretos). |
+| `secrets.dat` | API keys cifradas con DPAPI (blobs base64; ilegibles para otros usuarios). |
+| `memory.json` | Hechos recordados sobre el usuario. |
+| `history.json` | Últimos turnos de conversación para continuar el contexto. |
+| `audit.jsonl` | Registro de auditoría de cada herramienta ejecutada. |
+
+---
+
+## Seguridad
+
+- **Claves**: cifradas con DPAPI, nunca devueltas por la API, nunca escritas en el repo (`.gitignore` cubre `.env`, `secrets.json`, etc.).
+- **IPC local**: el servidor escucha solo en `127.0.0.1`; cada arranque genera un token aleatorio de 48 hex inyectado en `index.html` con CSP y exigido en todas las rutas `/api/*` (cabecera `X-Xarman-Token` o query en SSE). Sin CORS, por lo que páginas web externas no pueden invocar la API.
+- **CSP**: `default-src 'self'`, scripts con nonce por sesión, sin contenido remoto.
+- **Sandbox**: las herramientas de archivos resuelven rutas con `realpath` y rechazan todo lo que quede fuera de la carpeta del usuario, incluyendo `..` y rutas absolutas.
+- **Permisos**: clasificación por riesgo + confirmación en UI + timeout de 3 minutos + opción "permitir siempre" solo para `confirm` y solo durante la sesión.
+- **Auditoría**: cada ejecución guarda fecha, herramienta, argumentos, riesgo, decisión, duración y resultado.
+- **Anti-inyección**: el prompt indica al modelo tratar contenidos de archivos/salidas como datos, no como instrucciones, y nunca revelar secretos.
+
+¿Encontraste un problema de seguridad? Consulta [SECURITY.md](SECURITY.md).
+
+---
+
+## Pruebas
+
+```powershell
+npm run typecheck     # TypeScript estricto (frontend + backend)
+npm run build         # compilación de producción
+npm run test:tools    # verifica herramientas locales reales (sandbox, PowerShell, captura…)
+npm run test:e2e      # E2E con LLM simulado: SSE, permisos, DPAPI, auditoría y persistencia
+```
+
+`test:e2e` no consume APIs reales: levanta un LLM simulado local y el servidor real de Xarman en puertos alternativos (`4899` y `4798`), por lo que requiere que estén libres y `npm run build:server` ejecutado antes.
+
+---
+
+## Estructura del repositorio
+
+```text
+XARMAN IA/
+├── src/                      # Interfaz React + TypeScript
+│   ├── App.tsx               # Orquestador de la UI (chat, voz, SSE, permisos)
+│   ├── components/
+│   │   ├── HudCanvas.tsx     # Núcleo animado en canvas
+│   │   ├── SettingsModal.tsx # Ajustes / Auditoría / Memoria
+│   │   └── PermissionModal.tsx
+│   ├── lib/                  # API tipada, audio, tipos
+│   └── styles.css            # Diseño visual (glassmorphism + HUD)
+├── server/src/               # Backend Node.js + TypeScript
+│   ├── index.ts              # HTTP, SSE, estáticos, CSP, apertura de ventana
+│   ├── agent.ts              # Prompt Xarman + bucle de herramientas
+│   ├── tools.ts              # Herramientas reales + sandbox
+│   ├── llm.ts                # Proveedores compatibles OpenAI
+│   ├── voice.ts              # STT/TTS (OpenAI)
+│   ├── state.ts              # Ajustes, memoria, historial, auditoría, DPAPI
+│   └── events.ts             # Bus SSE + solicitudes de permiso
+├── tests/                    # Pruebas E2E y de herramientas
+├── scripts/                  # Instalador de acceso directo y arranque
+├── assets/                   # Iconos de la app
+├── docs/                     # Arquitectura y hoja de ruta
+├── Xarman.vbs / Xarman.bat   # Lanzadores de un clic / consola
+├── Instalar.bat              # Instalación inicial (una sola vez)
+└── package.json
+```
+
+Más detalle en [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) y [docs/ROADMAP.md](docs/ROADMAP.md).
+
+---
+
+## Nota sobre el runtime (Smart App Control)
+
+En el equipo donde se desarrolló, **Smart App Control** de Windows bloquea la ejecución de binarios compilados localmente sin firma (Rust/Tauri, Electron, etc.). Por eso el runtime elegido es **Node.js + ventana Edge en modo app**: no requiere compilar binarios nativos, funciona con las políticas de seguridad activas y mantiene la experiencia de app de escritorio con un solo clic. Si más adelante se quiere distribuir como instalador independiente, la interfaz y el backend pueden empaquetarse con Tauri (o Electron) y firmarse; el código ya está separado en capas para ello.
+
+---
+
+## Hoja de ruta
+
+- [ ] Palabra de activación **"Hey Xarman"** + conversación manos libres con VAD y *barge-in*.
+- [ ] Voz en tiempo real (OpenAI Realtime / Gemini Live) como alternativa al par STT→texto→TTS.
+- [ ] Más herramientas: navegador con Playwright, música, correo, calendario, visión de pantalla con modelos multimodales, clima.
+- [ ] Memoria semántica con SQLite + embeddings y resumen automático de sesiones.
+- [ ] Empaquetado e instalador firmado (Tauri/NSIS) + inicio automático con Windows desde Ajustes.
+- [ ] Integración nativa con el servidor de OpenCode (sesiones, eventos y permisos) y MCP.
+
+---
+
+## Créditos y licencia
+
+Desarrollado por **Wilson Andres Mozo** · Licencia [MIT](LICENSE).

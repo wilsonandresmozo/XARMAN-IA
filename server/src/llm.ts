@@ -1,0 +1,131 @@
+import type { ProviderId, Store } from "./state";
+
+export const OPENAI_BASE_URL = "https://api.openai.com/v1";
+
+export interface ResolvedProvider {
+  provider: ProviderId;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+}
+
+export function extractError(body: string): string {
+  try {
+    const parsed = JSON.parse(body);
+    const msg =
+      parsed?.error?.message ?? parsed?.message ?? parsed?.detail ?? null;
+    if (typeof msg === "string" && msg.trim()) return msg.slice(0, 400);
+  } catch {
+    /* no es JSON */
+  }
+  const clean = body.trim();
+  return clean ? clean.slice(0, 300) : "sin detalle";
+}
+
+/** Resuelve el proveedor de chat activo y recupera su API key descifrada (solo en memoria). */
+export function resolveProvider(store: Store): ResolvedProvider {
+  const settings = store.settings;
+  const provider = settings.provider;
+  let baseUrl: string;
+  let account: string;
+  let defaultModel: string;
+
+  switch (provider) {
+    case "openai":
+      baseUrl = OPENAI_BASE_URL;
+      account = "openai_api_key";
+      defaultModel = "gpt-4.1";
+      break;
+    case "opencode":
+      baseUrl = "https://opencode.ai/zen/v1";
+      account = "opencode_api_key";
+      defaultModel = "deepseek-v4.1-flash-free";
+      break;
+    case "custom":
+      baseUrl = settings.custom_base_url.trim().replace(/\/+$/, "");
+      account = "custom_api_key";
+      defaultModel = "";
+      break;
+    default:
+      throw new Error(`Proveedor desconocido: ${String(provider)}`);
+  }
+
+  if (!baseUrl) {
+    throw new Error("Configura la URL base del proveedor personalizado en Ajustes.");
+  }
+
+  const apiKey = store.secrets.get(account);
+  if (!apiKey) {
+    throw new Error(
+      `Falta la API key de ${provider}. Ábrela en Ajustes para guardarla de forma segura.`,
+    );
+  }
+
+  const model = settings.model.trim() || defaultModel;
+  if (!model) throw new Error("Configura un modelo en Ajustes.");
+
+  return { provider, baseUrl, apiKey, model };
+}
+
+async function providerFetch(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+): Promise<Response> {
+  try {
+    return await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+  } catch (error) {
+    const err = error as { name?: string; message?: string };
+    if (err?.name === "TimeoutError" || err?.name === "AbortError") {
+      throw new Error("El proveedor tardó demasiado en responder (tiempo de espera agotado).");
+    }
+    throw new Error(`No se pudo conectar con el proveedor: ${err?.message ?? "error de red"}`);
+  }
+}
+
+/**
+ * Llama a POST {baseUrl}/chat/completions (formato OpenAI, compatible con OpenCode Zen).
+ * Devuelve el objeto `message` del primer choice.
+ */
+export async function chatCompletion(
+  cfg: ResolvedProvider,
+  messages: unknown[],
+  tools?: unknown[],
+): Promise<Record<string, unknown>> {
+  const body: Record<string, unknown> = { model: cfg.model, messages };
+  if (tools && tools.length > 0) {
+    body.tools = tools;
+    body.tool_choice = "auto";
+  }
+
+  const res = await providerFetch(
+    `${cfg.baseUrl}/chat/completions`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${cfg.apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+    },
+    120_000,
+  );
+
+  const text = await res.text();
+  if (!res.ok) {
+    throw new Error(`El proveedor respondió ${res.status}: ${extractError(text)}`);
+  }
+
+  let data: { choices?: Array<{ message?: Record<string, unknown> }> };
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new Error("El proveedor devolvió una respuesta JSON inválida.");
+  }
+
+  const message = data?.choices?.[0]?.message;
+  if (!message) throw new Error("El proveedor no devolvió ningún mensaje.");
+  return message;
+}
+
+export { providerFetch };

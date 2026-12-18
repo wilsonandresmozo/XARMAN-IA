@@ -1,0 +1,120 @@
+export type ProviderId = "openai" | "opencode" | "custom";
+
+export interface AppSettings {
+  provider: ProviderId;
+  model: string;
+  custom_base_url: string;
+  voice_enabled: boolean;
+  voice_name: string;
+  stt_model: string;
+  tts_model: string;
+  max_steps: number;
+  opencode_command: string;
+  custom_instructions: string;
+}
+
+export interface ProviderPreset {
+  id: ProviderId;
+  label: string;
+  base_url: string;
+  default_model: string;
+  suggested_models: string[];
+  secret_name: string;
+  notes: string;
+}
+
+export interface SecretStatus {
+  openai: boolean;
+  opencode: boolean;
+  custom: boolean;
+}
+
+export interface SettingsView {
+  settings: AppSettings;
+  secrets: SecretStatus;
+  providers: ProviderPreset[];
+  app_version: string;
+}
+
+export interface ChatReply {
+  reply: string;
+  provider: string;
+  model: string;
+  steps: number;
+}
+
+export type Risk = "safe" | "confirm" | "danger";
+
+export interface PermissionRequest {
+  id: string;
+  tool: string;
+  risk: Risk;
+  args: Record<string, unknown>;
+  summary: string;
+}
+
+export type PermissionDecision = "allow_once" | "allow_always" | "deny";
+
+export interface AuditEntry {
+  ts: string;
+  tool: string;
+  args: string;
+  risk: string;
+  decision: string;
+  ok: boolean;
+  output: string;
+  duration_ms: number;
+}
+
+export interface AgentEvent {
+  kind: "status" | "tool_call" | "tool_result" | "done" | "error";
+  status?: string;
+  step?: number;
+  max_steps?: number;
+  detail?: string | null;
+  id?: string;
+  tool?: string;
+  args_summary?: string;
+  ok?: boolean;
+  summary?: string;
+  decision?: string;
+  steps?: number;
+  provider?: string;
+  model?: string;
+  message?: string;
+}
+
+export interface SpeechOut {
+  audio_base64: string;
+  mime: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: "user" | "assistant" | "system";
+  content: string;
+  ts: number;
+  meta?: string;
+  error?: boolean;
+}
+
+export interface ToolActivity {
+  id: string;
+  tool: string;
+  argsSummary: string;
+  status: "running" | "ok" | "error" | "denied";
+  summary?: string;
+  decision?: string;
+}
+
+export interface MemoryData {
+  facts: Record<string, Record<string, string>>;
+}
+
+export type ActivityState =
+  | "idle"
+  | "listening"
+  | "thinking"
+  | "acting"
+  | "speaking"
+  | "error";
