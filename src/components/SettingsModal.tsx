@@ -296,7 +296,9 @@ export default function SettingsModal({
                 </div>
                 <p className="card-hint">
                   Las claves se guardan cifradas en tu equipo y nunca se muestran de vuelta ni se
-                  suben al repositorio. La voz usa siempre la clave de OpenAI.
+                  suben al repositorio. Cada fila tiene su propio botón Guardar. Las claves de
+                  OpenCode empiezan por <code>oc_sk_</code> (van en OpenCode Zen); las de OpenAI
+                  por <code>sk-</code> (la voz usa siempre la clave de OpenAI).
                 </p>
                 <div className="secret-rows">
                   {view.providers.map((p) => (
@@ -318,7 +320,11 @@ export default function SettingsModal({
                           placeholder={
                             view.secrets[p.id]
                               ? "Pega una clave nueva para reemplazarla…"
-                              : "Pega tu API key…"
+                              : p.id === "openai"
+                                ? "Pega tu API key de OpenAI (sk-...)"
+                                : p.id === "opencode"
+                                  ? "Pega tu API key de OpenCode Zen (oc_sk_...)"
+                                  : "Pega tu API key…"
                           }
                           spellCheck={false}
                         />

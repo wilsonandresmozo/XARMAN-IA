@@ -60,6 +60,11 @@ export function resolveProvider(store: Store): ResolvedProvider {
       `Falta la API key de ${provider}. Ábrela en Ajustes para guardarla de forma segura.`,
     );
   }
+  if (provider === "openai" && apiKey.startsWith("oc_sk_")) {
+    throw new Error(
+      "La clave guardada en OpenAI parece ser de OpenCode (oc_sk_...). Elimínala de la fila OpenAI y pégala en la fila OpenCode Zen.",
+    );
+  }
 
   const model = settings.model.trim() || defaultModel;
   if (!model) throw new Error("Configura un modelo en Ajustes.");

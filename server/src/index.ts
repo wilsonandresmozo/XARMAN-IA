@@ -318,6 +318,12 @@ async function handleApi(
     const value = String(body.value ?? "").trim();
     if (value.length < 8) throw new HttpError(400, "La API key parece demasiado corta.");
     if (value.length > 512) throw new HttpError(400, "La API key es demasiado larga.");
+    if (key === "openai_api_key" && value.startsWith("oc_sk_")) {
+      throw new HttpError(
+        400,
+        "Esa clave es de OpenCode (empieza por oc_sk_...). Pégala en la fila OpenCode Zen, no en OpenAI.",
+      );
+    }
     store.secrets.set(key, value);
     sendJson(res, 200, { ok: true });
     return;
