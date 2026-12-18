@@ -9,6 +9,7 @@ import {
   closeAllEvents,
   removeSseClient,
   respondPermission,
+  sseClientCount,
   type PermissionDecision,
 } from "./events";
 import {
@@ -55,6 +56,33 @@ const MIME: Record<string, string> = {
 
 const store = new Store();
 let busy = false;
+
+// Al cerrar la última ventana de Xarman, el núcleo local se apaga solo tras unos segundos.
+const IDLE_SHUTDOWN_MS = 20_000;
+let shutdownTimer: NodeJS.Timeout | null = null;
+let everConnected = false;
+
+function cancelShutdownTimer(): void {
+  if (shutdownTimer) {
+    clearTimeout(shutdownTimer);
+    shutdownTimer = null;
+  }
+}
+
+function scheduleIdleShutdown(): void {
+  if (shutdownTimer) return;
+  shutdownTimer = setTimeout(() => {
+    shutdownTimer = null;
+    if (sseClientCount() > 0) return;
+    if (busy) {
+      // Hay una tarea en curso: esperamos a que termine antes de apagar.
+      scheduleIdleShutdown();
+      return;
+    }
+    console.log("[Xarman] Ventana cerrada; deteniendo el núcleo local.");
+    shutdown();
+  }, IDLE_SHUTDOWN_MS);
+}
 
 function sendJson(res: ServerResponse, status: number, data: unknown): void {
   const body = JSON.stringify(data);
@@ -242,6 +270,8 @@ async function handleApi(
       "X-Accel-Buffering": "no",
     });
     res.write(": connected\n\n");
+    everConnected = true;
+    cancelShutdownTimer();
     addSseClient(res);
     const ping = setInterval(() => {
       try {
@@ -253,6 +283,7 @@ async function handleApi(
     req.on("close", () => {
       clearInterval(ping);
       removeSseClient(res);
+      if (sseClientCount() === 0) scheduleIdleShutdown();
     });
     return;
   }
@@ -459,10 +490,21 @@ server.on("error", async (error: NodeJS.ErrnoException) => {
 
 server.listen(PORT, HOST, () => {
   console.log(`[Xarman] Servidor local listo en http://${HOST}:${PORT}`);
-  if (!NO_OPEN) openAppWindow();
+  if (!NO_OPEN) {
+    openAppWindow();
+    // Si la ventana nunca llega a conectarse (p. ej. Edge no abrió), no dejamos el proceso colgado.
+    const neverConnected = setTimeout(() => {
+      if (!everConnected) {
+        console.log("[Xarman] No se abrió ninguna ventana; cerrando el núcleo local.");
+        shutdown();
+      }
+    }, 180_000);
+    neverConnected.unref();
+  }
 });
 
 function shutdown(): void {
+  cancelShutdownTimer();
   closeAllEvents();
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 1500).unref();

@@ -131,6 +131,8 @@ npm run desktop      # build + start en un solo paso
 
 Variables de entorno opcionales: `XARMAN_PORT` (por defecto `4765`), `XARMAN_DATA_DIR` (por defecto `%APPDATA%\Xarman`), `XARMAN_NO_OPEN=1` (no abre la ventana).
 
+> Al cerrar la ventana de Xarman, el núcleo local oculto se detiene automáticamente unos 20 segundos después (si no hay ninguna tarea en curso), por lo que no quedan procesos de fondo.
+
 ---
 
 ## Configuración

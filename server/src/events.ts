@@ -23,6 +23,10 @@ export function removeSseClient(res: ServerResponse): void {
   clients.delete(res);
 }
 
+export function sseClientCount(): number {
+  return clients.size;
+}
+
 /** Envía un evento SSE a todas las ventanas conectadas de Xarman. */
 export function broadcast(event: string, payload: unknown): void {
   const frame = `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`;
