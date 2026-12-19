@@ -169,7 +169,6 @@ export default function App() {
   const endRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const sendRef = useRef<(text?: string) => void>(() => {});
-  const liveChannelRef = useRef<BroadcastChannel | null>(null);
 
   useEffect(() => {
     viewRef.current = view;
@@ -185,7 +184,7 @@ export default function App() {
     localStorage.setItem("xarman.handsfree", handsFree ? "1" : "0");
   }, [handsFree]);
 
-  // Sincroniza el estado en vivo con la ventanita mini siempre encima.
+  // Envía el estado en vivo al servidor para el orbe flotante 3D.
   useEffect(() => {
     const payload = {
       activity,
@@ -197,22 +196,12 @@ export default function App() {
       wakeWord: view?.settings.wake_word || "Xarman",
     };
     const publish = () => {
-      try {
-        localStorage.setItem("xarman.liveState", JSON.stringify(payload));
-      } catch {
-        /* ignorar */
-      }
-      try {
-        if (!liveChannelRef.current && typeof BroadcastChannel !== "undefined") {
-          liveChannelRef.current = new BroadcastChannel("xarman-live");
-        }
-        liveChannelRef.current?.postMessage(payload);
-      } catch {
-        /* ignorar */
-      }
+      void api.pushLiveState(payload).catch(() => {
+        /* el servidor puede estar reiniciándose */
+      });
     };
     publish();
-    const timer = window.setInterval(publish, 2000);
+    const timer = window.setInterval(publish, 1500);
     return () => window.clearInterval(timer);
   }, [
     activity,
@@ -223,17 +212,6 @@ export default function App() {
     recording,
     view?.settings.wake_word,
   ]);
-
-  useEffect(
-    () => () => {
-      try {
-        liveChannelRef.current?.close();
-      } catch {
-        /* ignorar */
-      }
-    },
-    [],
-  );
 
   // Precarga las voces locales de Windows/Edge para el modo sin clave de OpenAI.
   useEffect(() => {
@@ -961,12 +939,12 @@ export default function App() {
           <button
             type="button"
             className="btn ghost small"
-            title="Abrir o traer al frente la ventanita mini siempre visible"
+            title="Mostrar el orbe flotante 3D de XARMAN"
             onClick={() =>
               void api.openMiniHud().catch((error) => showToast(errorMessage(error)))
             }
           >
-            <Monitor size={15} /> Mini HUD
+            <Monitor size={15} /> Orbe
           </button>
           <button type="button" className="btn ghost small" onClick={() => void handleNewConversation()}>
             <Plus size={15} /> Nueva sesión

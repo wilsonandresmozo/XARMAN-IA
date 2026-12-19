@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
@@ -64,6 +64,35 @@ let shutdownTimer: NodeJS.Timeout | null = null;
 let everConnected = false;
 let mainSseCount = 0;
 
+// Orbe flotante (ventana WPF transparente) y último estado en vivo de la ventana principal.
+let orbProcess: ChildProcess | null = null;
+
+interface OrbLiveState {
+  activity: string;
+  awaitingCommand: boolean;
+  pendingConfirm: boolean;
+  followupActive: boolean;
+  handsFree: boolean;
+  recording: boolean;
+  wakeWord: string;
+  updatedAt: number;
+}
+
+let orbLiveState: OrbLiveState = {
+  activity: "idle",
+  awaitingCommand: false,
+  pendingConfirm: false,
+  followupActive: false,
+  handsFree: true,
+  recording: false,
+  wakeWord: "Xarman",
+  updatedAt: 0,
+};
+
+function orbRunning(): boolean {
+  return orbProcess !== null && orbProcess.exitCode === null && !orbProcess.killed;
+}
+
 function cancelShutdownTimer(): void {
   if (shutdownTimer) {
     clearTimeout(shutdownTimer);
@@ -72,10 +101,12 @@ function cancelShutdownTimer(): void {
 }
 
 function scheduleIdleShutdown(): void {
+  // Mientras el orbe flotante siga abierto, el núcleo local sigue disponible.
+  if (orbRunning()) return;
   if (shutdownTimer) return;
   shutdownTimer = setTimeout(() => {
     shutdownTimer = null;
-    if (sseClientCount() > 0) return;
+    if (sseClientCount() > 0 || orbRunning()) return;
     if (busy) {
       // Hay una tarea en curso: esperamos a que termine antes de apagar.
       scheduleIdleShutdown();
@@ -190,11 +221,6 @@ function openAppWindow(): void {
 // --------------------- Mini HUD siempre visible (topmost) ---------------------
 
 const TITLE_MAIN = "XARMAN — Asistente Personal";
-const TITLE_MINI = "XARMAN MINI";
-/** Diámetro (px físicos) y margen del orbe mini circular. */
-const MINI_SIZE = 264;
-const MINI_MARGIN = 14;
-
 const WINDOW_HELPERS = `
 Add-Type @"
 using System;
@@ -215,13 +241,6 @@ public class XarmanWin {
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
   [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
   [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
-  [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
-  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
-  [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
-  [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
-  [DllImport("user32.dll")] public static extern int SetWindowRgn(IntPtr hWnd, IntPtr hRgn, bool bRedraw);
-  [DllImport("gdi32.dll")] public static extern IntPtr CreateEllipticRgn(int x1, int y1, int x2, int y2);
-  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
   public static IntPtr Find(string title) {
     IntPtr found = IntPtr.Zero;
     EnumWindows((h, l) => {
@@ -232,21 +251,6 @@ public class XarmanWin {
       return true;
     }, IntPtr.Zero);
     return found;
-  }
-  public static int Pin(IntPtr h, int x, int y, int w, int ht) {
-    MoveWindow(h, x, y, w, ht, true);
-    SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, 0x0013);
-    // Windows puede ignorar HWND_TOPMOST si el proceso no está en primer plano:
-    // activamos la ventanita y lo reintentamos una sola vez.
-    bool activated = false;
-    if ((GetWindowLong(h, -20) & 8) == 0) {
-      Activate(h);
-      activated = true;
-      SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, 0x0013);
-    }
-    if ((GetWindowLong(h, -20) & 8) == 0) return 0;
-    // 2 = hubo que activarla (quien llama puede devolver el foco a la ventana principal).
-    return activated ? 2 : 1;
   }
   public static bool Activate(IntPtr h) {
     if (IsIconic(h)) ShowWindow(h, 9);
@@ -265,25 +269,6 @@ public class XarmanWin {
     }
     return GetForegroundWindow() == h;
   }
-  public static void Decorate(IntPtr h, int w, int ht) {
-    // Quitamos el marco nativo (título, bordes, botones) para que el HUD llene
-    // toda la ventana y luego la recortamos en círculo.
-    int style = GetWindowLong(h, -16);
-    if (style != 0) {
-      int borderless = style & ~(0x00C00000 | 0x00040000 | 0x00020000 | 0x00010000 | 0x00080000);
-      if (borderless != style) {
-        SetWindowLong(h, -16, borderless);
-        SetWindowPos(h, IntPtr.Zero, 0, 0, 0, 0, 0x0037);
-      }
-    }
-    IntPtr rgn = CreateEllipticRgn(0, 0, w + 1, ht + 1);
-    if (rgn != IntPtr.Zero) {
-      SetWindowRgn(h, rgn, true);
-    }
-  }
-  public static void Close(IntPtr h) {
-    PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero);
-  }
 }
 "@
 `;
@@ -300,61 +285,6 @@ if ($h -ne [IntPtr]::Zero) {
 }
 `;
 
-const PIN_MINI_SCRIPT = `
-$ErrorActionPreference='SilentlyContinue'
-Add-Type -AssemblyName System.Windows.Forms
-${WINDOW_HELPERS}
-[void][XarmanWin]::SetProcessDPIAware()
-$wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-$w = ${MINI_SIZE}
-$ht = ${MINI_SIZE}
-$x = $wa.Right - $w - ${MINI_MARGIN}
-$y = $wa.Bottom - $ht - ${MINI_MARGIN}
-$h = [IntPtr]::Zero
-for ($i = 0; $i -lt 35; $i++) {
-  $h = [XarmanWin]::Find('${TITLE_MINI}')
-  if ($h -ne [IntPtr]::Zero) { break }
-  Start-Sleep -Milliseconds 400
-}
-if ($h -ne [IntPtr]::Zero) {
-  # Reaplicamos durante ~12 s para que Chromium no nos quite el "siempre encima" al iniciar.
-  $decorated = $false
-  for ($j = 0; $j -lt 14; $j++) {
-    $cur = [XarmanWin]::Find('${TITLE_MINI}')
-    if ($cur -ne [IntPtr]::Zero) {
-      if (-not $decorated) {
-        # Ventana sin marco + recorte circular (orbe 3D).
-        [XarmanWin]::Decorate($cur, $w, $ht)
-        $decorated = $true
-      }
-      $pinRes = [XarmanWin]::Pin($cur, $x, $y, $w, $ht)
-      if ($pinRes -eq 2) {
-        # Devolvemos el foco a la ventana principal si existía.
-        $mainH = [XarmanWin]::Find('${TITLE_MAIN}')
-        if ($mainH -ne [IntPtr]::Zero) { [void][XarmanWin]::Activate($mainH) }
-      }
-    }
-    Start-Sleep -Milliseconds 900
-  }
-  [Console]::Out.Write('PINNED')
-} else {
-  [Console]::Out.Write('NO_WINDOW')
-}
-`;
-
-const CLOSE_MINI_SCRIPT = `
-$ErrorActionPreference='SilentlyContinue'
-${WINDOW_HELPERS}
-$h = [XarmanWin]::Find('${TITLE_MINI}')
-if ($h -ne [IntPtr]::Zero) { [XarmanWin]::Close($h) }
-`;
-
-const EXISTING_MINI_SCRIPT = `
-$ErrorActionPreference='SilentlyContinue'
-${WINDOW_HELPERS}
-if ([XarmanWin]::Find('${TITLE_MINI}') -ne [IntPtr]::Zero) { [Console]::Out.Write('EXISTING') } else { [Console]::Out.Write('NONE') }
-`;
-
 /** Pasa scripts largos de PowerShell codificados en UTF-16LE/base64 (evita problemas de comillas). */
 function powershellEncodedArgs(script: string): string[] {
   return [
@@ -365,57 +295,63 @@ function powershellEncodedArgs(script: string): string[] {
   ];
 }
 
-function pinMiniWindow(): void {
-  try {
-    const child = spawn("powershell", powershellEncodedArgs(PIN_MINI_SCRIPT), {
-      stdio: "ignore",
-      windowsHide: true,
-    });
-    child.unref();
-  } catch {
-    /* ignorar */
-  }
+/** Ruta del orbe flotante 3D (ventana WPF transparente, sin bordes ni barra de título). */
+function miniOrbScriptPath(): string {
+  return path.resolve(__dirname, "..", "scripts", "mini-orb.ps1");
 }
 
-/** Cierra la ventanita/orbe mini (botón × del propio orbe). */
-function closeMiniWindow(): void {
-  try {
-    const child = spawn("powershell", powershellEncodedArgs(CLOSE_MINI_SCRIPT), {
-      stdio: "ignore",
-      windowsHide: true,
-    });
-    child.unref();
-  } catch {
-    /* ignorar */
-  }
-}
-
-/** Abre (o reutiliza) la ventanita mini siempre encima y la ancla abajo a la derecha. */
+/** Abre (o reutiliza) el orbe flotante 3D siempre encima: solo se ve la esfera animada. */
 function openMiniWindow(): void {
+  if (orbRunning()) return;
+  const script = miniOrbScriptPath();
+  if (!fs.existsSync(script)) {
+    console.error("[Xarman] No se encontró scripts/mini-orb.ps1; no se abrirá el orbe.");
+    return;
+  }
   try {
-    const check = spawn("powershell", powershellEncodedArgs(EXISTING_MINI_SCRIPT), {
-      stdio: ["ignore", "pipe", "ignore"],
-      windowsHide: true,
+    const child = spawn(
+      "powershell",
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-STA",
+        "-WindowStyle",
+        "Hidden",
+        "-File",
+        script,
+      ],
+      {
+        env: {
+          ...process.env,
+          XARMAN_ORB_URL: `http://${HOST}:${PORT}`,
+          XARMAN_ORB_TOKEN: SESSION_TOKEN,
+        },
+        stdio: "ignore",
+        windowsHide: true,
+      },
+    );
+    orbProcess = child;
+    child.on("exit", () => {
+      if (orbProcess === child) orbProcess = null;
+      if (sseClientCount() === 0) scheduleIdleShutdown();
     });
-    let out = "";
-    check.stdout?.on("data", (chunk: Buffer) => {
-      out += chunk.toString("utf8");
-    });
-    check.on("close", () => {
-      if (out.includes("EXISTING")) {
-        pinMiniWindow();
-        return;
-      }
-      spawnEdgeApp(`http://${HOST}:${PORT}/?mini=1`);
-      setTimeout(pinMiniWindow, 400);
-    });
-    check.on("error", () => {
-      spawnEdgeApp(`http://${HOST}:${PORT}/?mini=1`);
-      setTimeout(pinMiniWindow, 400);
+    child.on("error", () => {
+      if (orbProcess === child) orbProcess = null;
     });
   } catch {
-    spawnEdgeApp(`http://${HOST}:${PORT}/?mini=1`);
-    setTimeout(pinMiniWindow, 400);
+    orbProcess = null;
+  }
+}
+
+/** Cierra el orbe flotante (menú «Cerrar orbe» o botón de la API). */
+function closeMiniWindow(): void {
+  if (!orbRunning()) return;
+  try {
+    orbProcess?.kill();
+  } catch {
+    /* ignorar */
   }
 }
 
@@ -690,6 +626,44 @@ async function handleApi(
     return;
   }
 
+  if (pathname === "/api/live-state" && method === "POST") {
+    const body = await readJson<Record<string, unknown>>(req);
+    const activity = typeof body.activity === "string" ? body.activity : "idle";
+    orbLiveState = {
+      activity,
+      awaitingCommand: Boolean(body.awaitingCommand),
+      pendingConfirm: Boolean(body.pendingConfirm),
+      followupActive: Boolean(body.followupActive),
+      handsFree: body.handsFree !== false,
+      recording: Boolean(body.recording),
+      wakeWord: typeof body.wakeWord === "string" ? body.wakeWord : "Xarman",
+      updatedAt: Date.now(),
+    };
+    sendJson(res, 200, { ok: true });
+    return;
+  }
+
+  if (pathname === "/api/orb-state" && method === "GET") {
+    const fresh = orbLiveState.updatedAt > 0 && Date.now() - orbLiveState.updatedAt < 8000;
+    const flag = (value: boolean): string => (value ? "1" : "0");
+    const stateLine = [
+      fresh ? orbLiveState.activity : "idle",
+      flag(fresh && orbLiveState.awaitingCommand),
+      flag(fresh && orbLiveState.pendingConfirm),
+      flag(fresh && orbLiveState.followupActive),
+      flag(fresh ? orbLiveState.handsFree : true),
+      flag(fresh && orbLiveState.recording),
+      flag(mainSseCount > 0),
+    ].join("|");
+    res.writeHead(200, {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+    });
+    res.end(stateLine);
+    return;
+  }
+
   if (pathname === "/api/windows/mini" && method === "POST") {
     openMiniWindow();
     sendJson(res, 200, { ok: true });
@@ -873,13 +847,12 @@ server.listen(PORT, HOST, () => {
     // Principal + ventanita mini siempre encima; launchWindows evita que los
     // dos lanzamientos de Edge compitan y deja la mini abierta al final.
     void launchWindows();
-    // Red de seguridad: si alguna ventana no llegó a abrir, se reintenta.
+    // Red de seguridad: si la ventana principal o el orbe no llegaron a abrir, se reintenta.
     const safety = setTimeout(() => {
       void (async () => {
         const mainOk = await waitForWindow(TITLE_MAIN, 1200);
         if (!mainOk) openAppWindow();
-        const miniOk = await waitForWindow(TITLE_MINI, 1200);
-        if (!miniOk) openMiniWindow();
+        if (!orbRunning()) openMiniWindow();
       })();
     }, 22_000);
     safety.unref();
@@ -896,6 +869,11 @@ server.listen(PORT, HOST, () => {
 
 function shutdown(): void {
   cancelShutdownTimer();
+  try {
+    if (orbRunning()) orbProcess?.kill();
+  } catch {
+    /* ignorar */
+  }
   closeAllEvents();
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 1500).unref();

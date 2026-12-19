@@ -108,12 +108,19 @@ export const api = {
     }),
   openMiniHud: () =>
     request<{ ok: true }>("/api/windows/mini", { method: "POST" }),
-  showMainWindow: () =>
-    request<{ ok: true }>("/api/windows/show-main", { method: "POST" }),
-  closeMiniHud: () =>
-    request<{ ok: true }>("/api/windows/close-mini", { method: "POST" }),
-  getLiveStatus: () =>
-    request<{ mainConnected: boolean }>("/api/live-status"),
+  pushLiveState: (payload: {
+    activity: string;
+    awaitingCommand: boolean;
+    pendingConfirm: boolean;
+    followupActive: boolean;
+    handsFree: boolean;
+    recording: boolean;
+    wakeWord: string;
+  }) =>
+    request<{ ok: true }>("/api/live-state", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
 };
 
 /**
