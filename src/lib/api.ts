@@ -106,6 +106,12 @@ export const api = {
       method: "POST",
       body: JSON.stringify(voice ? { text, voice } : { text }),
     }),
+  openMiniHud: () =>
+    request<{ ok: true }>("/api/windows/mini", { method: "POST" }),
+  showMainWindow: () =>
+    request<{ ok: true }>("/api/windows/show-main", { method: "POST" }),
+  getLiveStatus: () =>
+    request<{ mainConnected: boolean }>("/api/live-status"),
 };
 
 /**
@@ -118,7 +124,7 @@ export function connectEventStream(handlers: {
   onConnectionChange?: (connected: boolean) => void;
 }): () => void {
   const source = new EventSource(
-    `/api/events?token=${encodeURIComponent(token())}`,
+    `/api/events?token=${encodeURIComponent(token())}&client=main`,
   );
 
   source.addEventListener("agent-event", (ev) => {

@@ -62,6 +62,7 @@ let busy = false;
 const IDLE_SHUTDOWN_MS = 20_000;
 let shutdownTimer: NodeJS.Timeout | null = null;
 let everConnected = false;
+let mainSseCount = 0;
 
 function cancelShutdownTimer(): void {
   if (shutdownTimer) {
@@ -145,27 +146,32 @@ async function readJson<T = Record<string, unknown>>(
   }
 }
 
-function openAppWindow(): void {
-  const url = `http://${HOST}:${PORT}/`;
+function edgeExecutable(): string | undefined {
   const candidates = [
     path.join(process.env["ProgramFiles(x86)"] ?? "", "Microsoft", "Edge", "Application", "msedge.exe"),
     path.join(process.env.ProgramFiles ?? "", "Microsoft", "Edge", "Application", "msedge.exe"),
     path.join(process.env.LOCALAPPDATA ?? "", "Microsoft", "Edge", "Application", "msedge.exe"),
   ];
-  const edge = candidates.find((candidate) => candidate && fs.existsSync(candidate));
+  return candidates.find((candidate) => candidate && fs.existsSync(candidate));
+}
+
+function spawnEdgeApp(url: string, extraArgs: string[] = []): void {
+  const edge = edgeExecutable();
   if (edge) {
-    const child = spawn(
-      edge,
-      [
-        `--app=${url}`,
-        "--window-size=1360,800",
-        "--no-first-run",
-        "--no-default-browser-check",
-        "--disable-sync",
-        "--disable-features=msEdgeFirstRunExperience,msEdgeIdentityFRE",
-      ],
-      { detached: true, stdio: "ignore" },
-    );
+    // `cmd /C start` abre siempre una ventana visible aunque el servidor corra
+    // oculto (VBS). Los flags con coma (--window-size=1360,800) viajan intactos.
+    const argsList = [
+      `--app=${url}`,
+      "--no-first-run",
+      "--no-default-browser-check",
+      "--disable-sync",
+      ...extraArgs,
+    ];
+    const child = spawn("cmd", ["/C", "start", "", edge, ...argsList], {
+      detached: true,
+      stdio: "ignore",
+      windowsHide: true,
+    });
     child.unref();
     return;
   }
@@ -175,6 +181,271 @@ function openAppWindow(): void {
     windowsHide: true,
   });
   fallback.unref();
+}
+
+function openAppWindow(): void {
+  spawnEdgeApp(`http://${HOST}:${PORT}/`, ["--window-size=1360,800"]);
+}
+
+// --------------------- Mini HUD siempre visible (topmost) ---------------------
+
+const TITLE_MAIN = "XARMAN — Asistente Personal";
+const TITLE_MINI = "XARMAN MINI";
+
+const WINDOW_HELPERS = `
+Add-Type @"
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public class XarmanWin {
+  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lParam);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder sb, int max);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern void SwitchToThisWindow(IntPtr hWnd, bool fAltTab);
+  [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+  [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+  [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+  [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+  public static IntPtr Find(string title) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows((h, l) => {
+      if (!IsWindowVisible(h)) return true;
+      var sb = new StringBuilder(256);
+      GetWindowText(h, sb, 256);
+      if (sb.ToString() == title) { found = h; return false; }
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
+  public static int Pin(IntPtr h, int x, int y, int w, int ht) {
+    MoveWindow(h, x, y, w, ht, true);
+    SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, 0x0013);
+    // Windows puede ignorar HWND_TOPMOST si el proceso no está en primer plano:
+    // activamos la ventanita y lo reintentamos una sola vez.
+    bool activated = false;
+    if ((GetWindowLong(h, -20) & 8) == 0) {
+      Activate(h);
+      activated = true;
+      SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, 0x0013);
+    }
+    if ((GetWindowLong(h, -20) & 8) == 0) return 0;
+    // 2 = hubo que activarla (quien llama puede devolver el foco a la ventana principal).
+    return activated ? 2 : 1;
+  }
+  public static bool Activate(IntPtr h) {
+    if (IsIconic(h)) ShowWindow(h, 9);
+    IntPtr fg = GetForegroundWindow();
+    uint fgPid;
+    uint fgThread = GetWindowThreadProcessId(fg, out fgPid);
+    uint thisThread = GetCurrentThreadId();
+    bool attached = false;
+    if (fgThread != 0 && fgThread != thisThread) attached = AttachThreadInput(thisThread, fgThread, true);
+    SetForegroundWindow(h);
+    BringWindowToTop(h);
+    if (attached) AttachThreadInput(thisThread, fgThread, false);
+    if (GetForegroundWindow() != h) {
+      // Alternativa cuando Windows bloquea SetForegroundWindow en segundo plano.
+      SwitchToThisWindow(h, true);
+    }
+    return GetForegroundWindow() == h;
+  }
+}
+"@
+`;
+
+const FOCUS_MAIN_SCRIPT = `
+$ErrorActionPreference='SilentlyContinue'
+${WINDOW_HELPERS}
+$h = [XarmanWin]::Find('${TITLE_MAIN}')
+if ($h -ne [IntPtr]::Zero) {
+  [void][XarmanWin]::Activate($h)
+  [Console]::Out.Write('FOUND')
+} else {
+  [Console]::Out.Write('MISSING')
+}
+`;
+
+const PIN_MINI_SCRIPT = `
+$ErrorActionPreference='SilentlyContinue'
+Add-Type -AssemblyName System.Windows.Forms
+${WINDOW_HELPERS}
+[void][XarmanWin]::SetProcessDPIAware()
+$wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+$w = 232
+$ht = 252
+$x = $wa.Right - $w - 12
+$y = $wa.Bottom - $ht - 12
+$h = [IntPtr]::Zero
+for ($i = 0; $i -lt 35; $i++) {
+  $h = [XarmanWin]::Find('${TITLE_MINI}')
+  if ($h -ne [IntPtr]::Zero) { break }
+  Start-Sleep -Milliseconds 400
+}
+if ($h -ne [IntPtr]::Zero) {
+  # Reaplicamos durante ~12 s para que Chromium no nos quite el "siempre encima" al iniciar.
+  for ($j = 0; $j -lt 14; $j++) {
+    $cur = [XarmanWin]::Find('${TITLE_MINI}')
+    if ($cur -ne [IntPtr]::Zero) {
+      $pinRes = [XarmanWin]::Pin($cur, $x, $y, $w, $ht)
+      if ($pinRes -eq 2) {
+        # Devolvemos el foco a la ventana principal si existía.
+        $mainH = [XarmanWin]::Find('${TITLE_MAIN}')
+        if ($mainH -ne [IntPtr]::Zero) { [void][XarmanWin]::Activate($mainH) }
+      }
+    }
+    Start-Sleep -Milliseconds 900
+  }
+  [Console]::Out.Write('PINNED')
+} else {
+  [Console]::Out.Write('NO_WINDOW')
+}
+`;
+
+const EXISTING_MINI_SCRIPT = `
+$ErrorActionPreference='SilentlyContinue'
+${WINDOW_HELPERS}
+if ([XarmanWin]::Find('${TITLE_MINI}') -ne [IntPtr]::Zero) { [Console]::Out.Write('EXISTING') } else { [Console]::Out.Write('NONE') }
+`;
+
+/** Pasa scripts largos de PowerShell codificados en UTF-16LE/base64 (evita problemas de comillas). */
+function powershellEncodedArgs(script: string): string[] {
+  return [
+    "-NoProfile",
+    "-NonInteractive",
+    "-EncodedCommand",
+    Buffer.from(script, "utf16le").toString("base64"),
+  ];
+}
+
+function pinMiniWindow(): void {
+  try {
+    const child = spawn("powershell", powershellEncodedArgs(PIN_MINI_SCRIPT), {
+      stdio: "ignore",
+      windowsHide: true,
+    });
+    child.unref();
+  } catch {
+    /* ignorar */
+  }
+}
+
+/** Abre (o reutiliza) la ventanita mini siempre encima y la ancla abajo a la derecha. */
+function openMiniWindow(): void {
+  try {
+    const check = spawn("powershell", powershellEncodedArgs(EXISTING_MINI_SCRIPT), {
+      stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
+    });
+    let out = "";
+    check.stdout?.on("data", (chunk: Buffer) => {
+      out += chunk.toString("utf8");
+    });
+    check.on("close", () => {
+      if (out.includes("EXISTING")) {
+        pinMiniWindow();
+        return;
+      }
+      spawnEdgeApp(`http://${HOST}:${PORT}/?mini=1`);
+      setTimeout(pinMiniWindow, 4200);
+    });
+    check.on("error", () => {
+      spawnEdgeApp(`http://${HOST}:${PORT}/?mini=1`);
+      setTimeout(pinMiniWindow, 4200);
+    });
+  } catch {
+    spawnEdgeApp(`http://${HOST}:${PORT}/?mini=1`);
+    setTimeout(pinMiniWindow, 4200);
+  }
+}
+
+const FIND_WINDOW_SCRIPT = (title: string, timeoutMs: number): string => `
+$ErrorActionPreference='SilentlyContinue'
+${WINDOW_HELPERS}
+$limit = [DateTime]::Now.AddMilliseconds(${timeoutMs})
+while ([DateTime]::Now -lt $limit) {
+  if ([XarmanWin]::Find('${title}') -ne [IntPtr]::Zero) { [Console]::Out.Write('FOUND'); exit }
+  Start-Sleep -Milliseconds 300
+}
+[Console]::Out.Write('MISSING')
+`;
+
+/** Espera (sin bloquear el servidor) a que exista una ventana visible con ese título. */
+function waitForWindow(title: string, timeoutMs: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (value: boolean) => {
+      if (done) return;
+      done = true;
+      resolve(value);
+    };
+    try {
+      const child = spawn("powershell", powershellEncodedArgs(FIND_WINDOW_SCRIPT(title, timeoutMs)), {
+        stdio: ["ignore", "pipe", "ignore"],
+        windowsHide: true,
+      });
+      let out = "";
+      child.stdout?.on("data", (chunk: Buffer) => {
+        out += chunk.toString("utf8");
+      });
+      child.on("close", () => finish(out.includes("FOUND")));
+      child.on("error", () => finish(false));
+      const guard = setTimeout(() => {
+        try {
+          child.kill();
+        } catch {
+          /* ignorar */
+        }
+        finish(false);
+      }, timeoutMs + 10_000);
+      guard.unref();
+    } catch {
+      finish(false);
+    }
+  });
+}
+
+/**
+ * Arranque de ventanas: primero la principal (esperando a que aparezca de
+ * verdad, con un reintento si Edge perdió el primer lanzamiento) y luego la
+ * ventanita mini, para que los dos lanzamientos no compitan entre sí.
+ */
+async function launchWindows(): Promise<void> {
+  openAppWindow();
+  let mainOk = await waitForWindow(TITLE_MAIN, 7000);
+  if (!mainOk) mainOk = await waitForWindow(TITLE_MAIN, 3000);
+  if (!mainOk) {
+    openAppWindow();
+    mainOk = await waitForWindow(TITLE_MAIN, 8000);
+  }
+  openMiniWindow();
+}
+
+function focusMainWindow(): void {
+  try {
+    const child = spawn("powershell", powershellEncodedArgs(FOCUS_MAIN_SCRIPT), {
+      stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
+    });
+    let out = "";
+    child.stdout?.on("data", (chunk: Buffer) => {
+      out += chunk.toString("utf8");
+    });
+    child.on("close", () => {
+      if (!out.includes("FOUND")) openAppWindow();
+    });
+    child.on("error", () => openAppWindow());
+  } catch {
+    openAppWindow();
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -274,6 +545,8 @@ async function handleApi(
     everConnected = true;
     cancelShutdownTimer();
     addSseClient(res);
+    const clientRole = url.searchParams.get("client");
+    if (clientRole === "main") mainSseCount++;
     const ping = setInterval(() => {
       try {
         res.write(": ping\n\n");
@@ -284,8 +557,14 @@ async function handleApi(
     req.on("close", () => {
       clearInterval(ping);
       removeSseClient(res);
+      if (clientRole === "main") mainSseCount = Math.max(0, mainSseCount - 1);
       if (sseClientCount() === 0) scheduleIdleShutdown();
     });
+    return;
+  }
+
+  if (pathname === "/api/live-status" && method === "GET") {
+    sendJson(res, 200, { mainConnected: mainSseCount > 0 });
     return;
   }
 
@@ -356,6 +635,18 @@ async function handleApi(
     } finally {
       busy = false;
     }
+    return;
+  }
+
+  if (pathname === "/api/windows/mini" && method === "POST") {
+    openMiniWindow();
+    sendJson(res, 200, { ok: true });
+    return;
+  }
+
+  if (pathname === "/api/windows/show-main" && method === "POST") {
+    focusMainWindow();
+    sendJson(res, 200, { ok: true });
     return;
   }
 
@@ -521,7 +812,19 @@ server.listen(PORT, HOST, () => {
   warmupLocalWhisper(store.settings.local_stt_model || "base");
   warmupLocalTts(store);
   if (!NO_OPEN) {
-    openAppWindow();
+    // Principal + ventanita mini siempre encima; launchWindows evita que los
+    // dos lanzamientos de Edge compitan y deja la mini abierta al final.
+    void launchWindows();
+    // Red de seguridad: si alguna ventana no llegó a abrir, se reintenta.
+    const safety = setTimeout(() => {
+      void (async () => {
+        const mainOk = await waitForWindow(TITLE_MAIN, 1200);
+        if (!mainOk) openAppWindow();
+        const miniOk = await waitForWindow(TITLE_MINI, 1200);
+        if (!miniOk) openMiniWindow();
+      })();
+    }, 22_000);
+    safety.unref();
     // Si la ventana nunca llega a conectarse (p. ej. Edge no abrió), no dejamos el proceso colgado.
     const neverConnected = setTimeout(() => {
       if (!everConnected) {

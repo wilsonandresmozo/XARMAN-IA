@@ -4,6 +4,7 @@ import {
   KeyRound,
   Loader2,
   Mic,
+  Monitor,
   Plus,
   Radio,
   SendHorizontal,
@@ -168,6 +169,7 @@ export default function App() {
   const endRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const sendRef = useRef<(text?: string) => void>(() => {});
+  const liveChannelRef = useRef<BroadcastChannel | null>(null);
 
   useEffect(() => {
     viewRef.current = view;
@@ -182,6 +184,56 @@ export default function App() {
     handsFreeRef.current = handsFree;
     localStorage.setItem("xarman.handsfree", handsFree ? "1" : "0");
   }, [handsFree]);
+
+  // Sincroniza el estado en vivo con la ventanita mini siempre encima.
+  useEffect(() => {
+    const payload = {
+      activity,
+      awaitingCommand,
+      pendingConfirm,
+      followupActive,
+      handsFree,
+      recording,
+      wakeWord: view?.settings.wake_word || "Xarman",
+    };
+    const publish = () => {
+      try {
+        localStorage.setItem("xarman.liveState", JSON.stringify(payload));
+      } catch {
+        /* ignorar */
+      }
+      try {
+        if (!liveChannelRef.current && typeof BroadcastChannel !== "undefined") {
+          liveChannelRef.current = new BroadcastChannel("xarman-live");
+        }
+        liveChannelRef.current?.postMessage(payload);
+      } catch {
+        /* ignorar */
+      }
+    };
+    publish();
+    const timer = window.setInterval(publish, 2000);
+    return () => window.clearInterval(timer);
+  }, [
+    activity,
+    awaitingCommand,
+    pendingConfirm,
+    followupActive,
+    handsFree,
+    recording,
+    view?.settings.wake_word,
+  ]);
+
+  useEffect(
+    () => () => {
+      try {
+        liveChannelRef.current?.close();
+      } catch {
+        /* ignorar */
+      }
+    },
+    [],
+  );
 
   // Precarga las voces locales de Windows/Edge para el modo sin clave de OpenAI.
   useEffect(() => {
@@ -905,6 +957,16 @@ export default function App() {
           </span>
           <button type="button" className="btn ghost small" onClick={() => openSettings("audit")}>
             <ShieldAlert size={15} /> Auditoría
+          </button>
+          <button
+            type="button"
+            className="btn ghost small"
+            title="Abrir o traer al frente la ventanita mini siempre visible"
+            onClick={() =>
+              void api.openMiniHud().catch((error) => showToast(errorMessage(error)))
+            }
+          >
+            <Monitor size={15} /> Mini HUD
           </button>
           <button type="button" className="btn ghost small" onClick={() => void handleNewConversation()}>
             <Plus size={15} /> Nueva sesión
