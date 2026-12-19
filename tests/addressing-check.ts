@@ -5,6 +5,7 @@
 import {
   classifyConfirmation,
   extractWakeCommand,
+  isIncompleteCommand,
 } from "../src/lib/addressing";
 
 let failures = 0;
@@ -67,6 +68,12 @@ check(classifyConfirmation("No") === "no", "negación: no");
 check(classifyConfirmation("No era para ti") === "no", "negación: no era para ti");
 check(classifyConfirmation("Olvídalo") === "no", "negación: olvídalo");
 check(classifyConfirmation("¿Qué?") === "unknown", "respuesta no concluyente");
+
+check(isIncompleteCommand("necesito que") === true, "frase incompleta: 'necesito que'");
+check(isIncompleteCommand("necesito que me abras") === false, "frase completa: 'necesito que me abras'");
+check(isIncompleteCommand("dime la información del") === true, "frase incompleta: 'del'");
+check(isIncompleteCommand("abre el bloc de notas") === false, "frase completa: abrir bloc de notas");
+check(isIncompleteCommand("") === true, "texto vacío se considera incompleto");
 
 console.log(failures === 0 ? "\nADDRESSING OK ✓" : `\nADDRESSING con ${failures} fallo(s) ✗`);
 process.exit(failures === 0 ? 0 : 1);

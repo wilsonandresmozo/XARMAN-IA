@@ -608,6 +608,18 @@ export default function SettingsModal({
                       }
                     />
                   </label>
+                  <label className="field" style={{ flex: "0 0 150px" }}>
+                    <span>Espera tras «{draft.wake_word || "Xarman"}» (s)</span>
+                    <input
+                      type="number"
+                      min={2}
+                      max={30}
+                      value={draft.wake_wait_seconds}
+                      onChange={(e) =>
+                        setDraft({ ...draft, wake_wait_seconds: Number(e.target.value) })
+                      }
+                    />
+                  </label>
                 </div>
                 <div className="field-row">
                   <label className="field grow">
@@ -631,11 +643,13 @@ export default function SettingsModal({
                 </div>
                 <p className="card-hint">
                   En manos libres, XARMAN solo ejecuta si escucha «{draft.wake_word || "Xarman"}»
-                  (al inicio o al final de la frase). Dentro de la ventana de conversación, un
-                  clasificador rápido sin herramientas decide entre <strong>sí</strong> (ejecuta),{" "}
-                  <strong>no</strong> (ignora en silencio) o <strong>duda</strong> (te pregunta
-                  «¿Te refieres a mí, señor?» antes de hacer nada). Las frases ignoradas no se
-                  guardan ni salen de tu PC.
+                  (al inicio o al final de la frase). Si solo dices su nombre o dejas la frase a
+                  medias («necesito que…»), espera en silencio hasta{" "}
+                  {draft.wake_wait_seconds || 8} s para que termines de hablar y no te interrumpe.
+                  Dentro de la ventana de conversación, un clasificador rápido sin herramientas
+                  decide entre <strong>sí</strong> (ejecuta), <strong>no</strong> (ignora en
+                  silencio) o <strong>duda</strong> (te pregunta «¿Te refieres a mí, señor?» antes
+                  de hacer nada). Las frases ignoradas no se guardan ni salen de tu PC.
                 </p>
               </section>
 

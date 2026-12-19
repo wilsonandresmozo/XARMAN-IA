@@ -32,7 +32,11 @@ import {
   type PlaybackHandle,
 } from "./lib/audio";
 import { VoiceCapture } from "./lib/voiceCapture";
-import { classifyConfirmation, extractWakeCommand } from "./lib/addressing";
+import {
+  classifyConfirmation,
+  extractWakeCommand,
+  isIncompleteCommand,
+} from "./lib/addressing";
 import type {
   ActivityState,
   ChatMessage,
@@ -140,6 +144,7 @@ export default function App() {
   );
   const [followupActive, setFollowupActive] = useState(false);
   const [pendingConfirm, setPendingConfirm] = useState(false);
+  const [awaitingCommand, setAwaitingCommand] = useState(false);
   const [recording, setRecording] = useState(false);
   const [connected, setConnected] = useState(true);
   const [loading, setLoading] = useState(true);
@@ -155,6 +160,9 @@ export default function App() {
   const followupTimerRef = useRef<number | null>(null);
   const pendingConfirmRef = useRef<{ command: string; expiresAt: number } | null>(null);
   const pendingTimerRef = useRef<number | null>(null);
+  const awaitingCommandRef = useRef(false);
+  const awaitingFragmentRef = useRef("");
+  const awaitingTimerRef = useRef<number | null>(null);
   const lastUnclearAtRef = useRef(0);
   const toastTimer = useRef<number | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
@@ -370,15 +378,53 @@ export default function App() {
     }, ms);
   }, []);
 
+  const clearAwaitingCommand = useCallback(() => {
+    awaitingCommandRef.current = false;
+    awaitingFragmentRef.current = "";
+    if (awaitingTimerRef.current) {
+      window.clearTimeout(awaitingTimerRef.current);
+      awaitingTimerRef.current = null;
+    }
+    setAwaitingCommand(false);
+  }, []);
+
+  /**
+   * Tras decir «Xarman» (o una frase a medias como «necesito que…») espera en
+   * silencio hasta que el usuario termine su orden, sin interrumpirle hablando.
+   */
+  const beginAwaitingCommand = useCallback(
+    (fragment: string) => {
+      awaitingCommandRef.current = true;
+      awaitingFragmentRef.current = fragment.trim();
+      setAwaitingCommand(true);
+      if (awaitingTimerRef.current) window.clearTimeout(awaitingTimerRef.current);
+      const rawSeconds = viewRef.current?.settings.wake_wait_seconds ?? 8;
+      const waitMs = Math.min(30, Math.max(2, Math.round(rawSeconds))) * 1000;
+      awaitingTimerRef.current = window.setTimeout(() => {
+        awaitingTimerRef.current = null;
+        if (!awaitingCommandRef.current) return;
+        awaitingCommandRef.current = false;
+        awaitingFragmentRef.current = "";
+        setAwaitingCommand(false);
+        setActivity("idle");
+        openFollowupWindow(true);
+        void speakReply("¿Sí, señor?");
+      }, waitMs);
+      setActivity("listening");
+    },
+    [openFollowupWindow, speakReply],
+  );
+
   const executeCommand = useCallback(
     (command: string) => {
       const clean = command.trim();
       if (!clean) return;
       clearPendingConfirm();
+      clearAwaitingCommand();
       setInput("");
       sendRef.current(clean);
     },
-    [clearPendingConfirm],
+    [clearAwaitingCommand, clearPendingConfirm],
   );
 
   const askConfirmation = useCallback(
@@ -405,6 +451,7 @@ export default function App() {
       setBusy(true);
       setTools([]);
       clearPendingConfirm();
+      clearAwaitingCommand();
       stopAudio();
       setMessages((prev) => [...prev, { id: uid(), role: "user", content: text, ts: Date.now() }]);
       setActivity("thinking");
@@ -442,7 +489,7 @@ export default function App() {
         setBusy(false);
       }
     },
-    [clearPendingConfirm, openFollowupWindow, speakReply, stopAudio],
+    [clearAwaitingCommand, clearPendingConfirm, openFollowupWindow, speakReply, stopAudio],
   );
 
   function handleSend(override?: string) {
@@ -526,6 +573,28 @@ export default function App() {
         clearPendingConfirm();
       }
 
+      // 1.5) Esperando que el usuario termine la orden tras "Xarman" o tras una frase incompleta.
+      // Mientras espera NO habla ni interrumpe: solo sigue escuchando en silencio.
+      if (awaitingCommandRef.current) {
+        const wake = extractWakeCommand(text, wakeWord);
+        if (wake.matched) {
+          if (!wake.command || isIncompleteCommand(wake.command)) {
+            beginAwaitingCommand(wake.command);
+            return;
+          }
+          executeCommand(wake.command);
+          return;
+        }
+        const combined = `${awaitingFragmentRef.current} ${text}`.trim();
+        if (isIncompleteCommand(combined)) {
+          // Aún sigue incompleta: seguimos esperando sin responder.
+          beginAwaitingCommand(combined);
+          return;
+        }
+        executeCommand(combined);
+        return;
+      }
+
       // 2) Modo libre (solo para pruebas): todo se envía al agente.
       if (mode === "free") {
         executeCommand(text);
@@ -535,14 +604,12 @@ export default function App() {
       // 3) Palabra de activación explícita al inicio o al final de la frase.
       const wake = extractWakeCommand(text, wakeWord);
       if (wake.matched) {
-        if (wake.command) {
+        if (wake.command && !isIncompleteCommand(wake.command)) {
           executeCommand(wake.command);
           return;
         }
-        // Solo dijo el nombre: responder "¿Sí, señor?" y abrir ventana de conversación.
-        openFollowupWindow(true);
-        setActivity("idle");
-        void speakReply("¿Sí, señor?");
+        // Solo dijo el nombre (o la frase quedó a medias): esperar sin interrumpir.
+        beginAwaitingCommand(wake.command);
         return;
       }
 
@@ -572,6 +639,7 @@ export default function App() {
     },
     [
       askConfirmation,
+      beginAwaitingCommand,
       clearPendingConfirm,
       executeCommand,
       openFollowupWindow,
@@ -737,6 +805,7 @@ export default function App() {
       audioRef.current?.stop();
       if (followupTimerRef.current) window.clearTimeout(followupTimerRef.current);
       if (pendingTimerRef.current) window.clearTimeout(pendingTimerRef.current);
+      if (awaitingTimerRef.current) window.clearTimeout(awaitingTimerRef.current);
       const capture = captureRef.current;
       captureRef.current = null;
       if (capture) void capture.close();
@@ -763,6 +832,7 @@ export default function App() {
     stopAudio();
     clearPendingConfirm();
     clearFollowupWindow();
+    clearAwaitingCommand();
     try {
       await api.newConversation();
       setMessages([welcomeMessage()]);
@@ -786,11 +856,13 @@ export default function App() {
   const liveAction = liveTool ? toolActionLabel(liveTool.tool) : null;
   const hudHint = pendingConfirm
     ? "¿Te refieres a mí, señor? Di «sí» o «no»."
-    : activity === "acting" && liveAction
-      ? `${liveAction}…`
-      : activity === "listening" && handsFree && !recording
-        ? "Te escucho…"
-        : activity === "idle" && handsFree
+    : awaitingCommand
+      ? "Te escucho, señor… termina tu orden con calma."
+      : activity === "acting" && liveAction
+        ? `${liveAction}…`
+        : activity === "listening" && handsFree && !recording
+          ? "Te escucho…"
+          : activity === "idle" && handsFree
           ? followupActive
             ? "Te sigo escuchando… puedes continuar la conversación sin repetir mi nombre."
             : `Di «${wakeLabel}» para darme una orden, señor.`
@@ -865,7 +937,9 @@ export default function App() {
                 ? "Grabando… suelta el micrófono para enviar"
                 : pendingConfirm
                   ? "Escuchando tu respuesta (sí / no)…"
-                  : "Manos libres: te escucho…"}
+                  : awaitingCommand
+                    ? "Te escucho, señor… puedes continuar"
+                    : "Manos libres: te escucho…"}
             </div>
           )}
         </section>

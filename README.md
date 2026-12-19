@@ -161,6 +161,7 @@ Variables de entorno opcionales: `XARMAN_PORT` (por defecto `4765`), `XARMAN_DAT
 
 - Palabra de activación configurable (por defecto `Xarman`, con variantes que suele escribir Whisper como `Charman`/`Sarmán`).
 - Ventana de conversación configurable (por defecto 25 s; se reinicia con cada respuesta).
+- **Espera tras «Xarman»** configurable (por defecto 8 s): si solo dices el nombre o dejas una frase incompleta («necesito que…»), XARMAN espera en silencio sin hablar hasta que termines la orden; tampoco corta frases por pausas naturales (1,15 s de silencio antes de cerrar cada segmento).
 - Las frases ignoradas se descartan localmente: no se envían a OpenCode ni se guardan en el historial.
 - Pulsar el micrófono o `Ctrl+Espacio` implica intención directa y no exige palabra de activación.
 

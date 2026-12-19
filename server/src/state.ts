@@ -23,6 +23,8 @@ export interface AppSettings {
   followup_seconds: number;
   /// Palabra de activación (por defecto "Xarman")
   wake_word: string;
+  /// Segundos que espera en silencio tras "Xarman" (o una frase incompleta) antes de responder
+  wake_wait_seconds: number;
   /// Modelo opcional para el clasificador de "¿me habla a mí?" (vacío = automático)
   gate_model: string;
   /// Política de permisos: ask | auto_sensitive | autonomous
@@ -88,6 +90,7 @@ export function defaultSettings(): AppSettings {
     addressing_mode: "followup",
     followup_seconds: 25,
     wake_word: "Xarman",
+    wake_wait_seconds: 8,
     gate_model: "",
     permission_mode: "autonomous",
     local_stt_model: "base",
@@ -122,6 +125,10 @@ export function normalizeSettings(input: Partial<AppSettings> | null | undefined
   const followupSeconds = Number.isFinite(followupRaw)
     ? Math.min(120, Math.max(5, Math.round(followupRaw)))
     : base.followup_seconds;
+  const wakeWaitRaw = Number(src.wake_wait_seconds ?? base.wake_wait_seconds);
+  const wakeWaitSeconds = Number.isFinite(wakeWaitRaw)
+    ? Math.min(30, Math.max(2, Math.round(wakeWaitRaw)))
+    : base.wake_wait_seconds;
   return {
     provider: safeProvider,
     model: String(src.model ?? base.model).trim().slice(0, 120),
@@ -139,6 +146,7 @@ export function normalizeSettings(input: Partial<AppSettings> | null | undefined
     addressing_mode: addressingMode,
     followup_seconds: followupSeconds,
     wake_word: (String(src.wake_word ?? base.wake_word).trim() || "Xarman").slice(0, 30),
+    wake_wait_seconds: wakeWaitSeconds,
     gate_model: String(src.gate_model ?? base.gate_model).trim().slice(0, 80),
     permission_mode: permissionMode,
     local_stt_model: (String(src.local_stt_model ?? base.local_stt_model).trim().toLowerCase() || "base").slice(0, 30),

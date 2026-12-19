@@ -179,6 +179,64 @@ const YES_RE =
   /^(si|sip|sii+|claro|hazlo|adelante|correcto|dale|obvio|yes|ok|okay|de una|por supuesto|era para ti|es para ti|te hablo a ti|si hazlo|si por favor|si senor|si senora|eso era para ti|eso es para ti)\b/;
 const YES_CONTAINS_RE = /\b(era|es) para ti\b/;
 
+const INCOMPLETE_ENDINGS = new Set([
+  "que",
+  "de",
+  "del",
+  "para",
+  "por",
+  "a",
+  "al",
+  "en",
+  "con",
+  "sin",
+  "un",
+  "una",
+  "unos",
+  "unas",
+  "el",
+  "la",
+  "los",
+  "las",
+  "mi",
+  "mis",
+  "tu",
+  "tus",
+  "su",
+  "sus",
+  "y",
+  "o",
+  "pero",
+  "cuando",
+  "como",
+  "si",
+  "lo",
+  "le",
+  "se",
+  "me",
+  "te",
+  "nos",
+  "necesito",
+  "quiero",
+  "puedes",
+  "podrias",
+  "gustaria",
+  "ayudame",
+]);
+
+/**
+ * Detecta frases que claramente siguen incompletas (terminan en conector,
+ * artículo o preposición: "necesito que", "dime la información del"…).
+ * Se usan para esperar la continuación en vez de enviarlas al agente.
+ */
+export function isIncompleteCommand(text: string): boolean {
+  const normalized = normalizeText(text);
+  if (!normalized) return true;
+  const words = normalized.split(" ").filter(Boolean);
+  if (words.length === 0) return true;
+  return INCOMPLETE_ENDINGS.has(words[words.length - 1]);
+}
+
 /** Interpreta una respuesta corta del usuario a "¿Te refieres a mí, señor?". */
 export function classifyConfirmation(text: string): ConfirmationAnswer {
   const normalized = normalizeText(text);

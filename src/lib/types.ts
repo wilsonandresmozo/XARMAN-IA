@@ -14,6 +14,7 @@ export interface AppSettings {
   addressing_mode: "strict" | "followup" | "free";
   followup_seconds: number;
   wake_word: string;
+  wake_wait_seconds: number;
   gate_model: string;
   permission_mode: "ask" | "auto_sensitive" | "autonomous";
   local_stt_model: string;

@@ -248,7 +248,8 @@ export class VoiceCapture {
     const silenceDuration = this.speechFramesSinceCalibration * frameDur;
     const tooLong = this.segmentSamples / sampleRate > 16;
 
-    if (silenceDuration >= 0.85 || tooLong) {
+    // 1.15 s de silencio para dar margen a pausas naturales sin cortar frases.
+    if (silenceDuration >= 1.15 || tooLong) {
       const chunks = this.segment;
       const total = this.segmentSamples;
       const callbacks = this.vadCallbacks;
