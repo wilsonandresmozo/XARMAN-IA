@@ -82,6 +82,7 @@ flowchart LR
 | `list_open_windows` | 🟢 safe | Lista procesos con ventana visible (`proceso | título`). |
 | `close_application` | 🟡 confirm | Cierra navegadores (`name='browser'`) o una app concreta; nunca cierra Xarman/node/procesos del sistema y avisa si Edge aloja la ventana de Xarman. |
 | `open_url` | 🟢 safe | Abre una URL http/https en el navegador. |
+| `play_music` | 🟢 safe | Busca una canción/artista/playlist en YouTube y abre el primer resultado con autoplay (sin PowerShell ni permisos). |
 | `list_directory` | 🟢 safe | Lista una carpeta dentro del home. |
 | `read_text_file` | 🟢 safe | Lee un archivo de texto (máx. 24 000 caracteres). |
 | `search_files` | 🟢 safe | Búsqueda recursiva por nombre dentro del home. |

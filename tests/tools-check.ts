@@ -6,7 +6,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Store } from "../server/src/state";
-import { executeTool, openaiTools, resolveApplication } from "../server/src/tools";
+import {
+  executeTool,
+  extractFirstYoutubeVideoId,
+  openaiTools,
+  resolveApplication,
+} from "../server/src/tools";
 
 let failures = 0;
 function check(condition: boolean, label: string): void {
@@ -42,6 +47,19 @@ async function main(): Promise<void> {
       resolveApplication("app-inexistente-xyz") === null,
       "open_application no finge apps inexistentes",
     );
+
+    check(
+      extractFirstYoutubeVideoId(
+        'ytInitialData={"contents":{"videoId":"dQw4w9WgXcQ","title":"x"}}',
+      ) === "dQw4w9WgXcQ",
+      "play_music extrae el primer ID de video de YouTube",
+    );
+    check(
+      extractFirstYoutubeVideoId("https://www.youtube.com/watch?v=abcDEF12345&amp;t=1") ===
+        "abcDEF12345",
+      "play_music reconoce enlaces watch?v=",
+    );
+    check(extractFirstYoutubeVideoId("sin videos aqui") === null, "play_music no inventa IDs");
 
     const windows = await executeTool(store, "list_open_windows", {});
     check(windows.includes("|"), "list_open_windows lista ventanas (proceso | título)");

@@ -76,6 +76,22 @@ export function toolSpecs(): ToolSpec[] {
       risk: "safe",
     },
     {
+      name: "play_music",
+      description:
+        "Reproduce una canción, artista, álbum o playlist en YouTube: busca el primer resultado y lo abre con reproducción automática en el navegador. Úsala SIEMPRE para peticiones de música («reproduce…», «pon…», «quiero escuchar…»). No uses run_powershell ni open_url para buscar canciones.",
+      parameters: {
+        type: "OBJECT",
+        properties: {
+          query: {
+            type: "STRING",
+            description: "Nombre de la canción, artista, álbum o playlist a reproducir (ej. 'Mägo de Oz La costa del silencio').",
+          },
+        },
+        required: ["query"],
+      },
+      risk: "safe",
+    },
+    {
       name: "list_directory",
       description:
         "Lista archivos y carpetas de un directorio dentro de la carpeta de usuario. Usa '~' o una ruta relativa a la carpeta del usuario.",
@@ -669,6 +685,8 @@ export async function executeTool(
       return toolCloseApplication(args);
     case "open_url":
       return toolOpenUrl(args);
+    case "play_music":
+      return toolPlayMusic(args);
     case "list_directory":
       return toolListDirectory(args);
     case "read_text_file":
@@ -872,6 +890,77 @@ function toolOpenUrl(args: Record<string, unknown>): string {
   if (/[\s"'\x00-\x1f]/.test(url)) throw new Error("URL inválida.");
   launchDetachedWindows([url]);
   return `URL abierta en el navegador: ${url}`;
+}
+
+const YOUTUBE_UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
+
+/** Extrae el primer ID de video de YouTube (11 caracteres) del HTML de búsqueda. */
+export function extractFirstYoutubeVideoId(html: string): string | null {
+  const cleaned = html.replace(/\\u0026/g, "&").replace(/&amp;/g, "&");
+  const patterns = [
+    /"videoId"\s*:\s*"([A-Za-z0-9_-]{11})"/,
+    /watch\?v=([A-Za-z0-9_-]{11})/,
+    /youtu\.be\/([A-Za-z0-9_-]{11})/,
+  ];
+  for (const pattern of patterns) {
+    const match = pattern.exec(cleaned);
+    if (match) return match[1];
+  }
+  return null;
+}
+
+/** Busca en YouTube (HTML) y, si falla, en DuckDuckGo el primer video para la consulta. */
+export async function findFirstYoutubeVideoId(query: string): Promise<string | null> {
+  const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
+  try {
+    const response = await fetch(searchUrl, {
+      headers: {
+        "User-Agent": YOUTUBE_UA,
+        "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
+      },
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (response.ok) {
+      const html = await response.text();
+      const id = extractFirstYoutubeVideoId(html);
+      if (id) return id;
+    }
+  } catch {
+    /* intentamos el respaldo */
+  }
+
+  try {
+    const ddgUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(`site:youtube.com/watch ${query}`)}`;
+    const response = await fetch(ddgUrl, {
+      headers: { "User-Agent": YOUTUBE_UA },
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (response.ok) {
+      const html = await response.text();
+      return extractFirstYoutubeVideoId(html);
+    }
+  } catch {
+    /* sin resultados */
+  }
+  return null;
+}
+
+async function toolPlayMusic(args: Record<string, unknown>): Promise<string> {
+  const query = argStr(args, "query");
+  if (!query) throw new Error("Falta el parámetro 'query'.");
+  if (query.length > 200) throw new Error("La búsqueda de música es demasiado larga.");
+
+  const videoId = await findFirstYoutubeVideoId(query);
+  if (videoId) {
+    const watchUrl = `https://www.youtube.com/watch?v=${videoId}&autoplay=1`;
+    launchDetachedWindows([watchUrl]);
+    return `Reproduciendo en YouTube: ${query} (https://www.youtube.com/watch?v=${videoId})`;
+  }
+
+  const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
+  launchDetachedWindows([searchUrl]);
+  return `No encontré un video directo; abrí los resultados de YouTube para: ${query}`;
 }
 
 function toolListDirectory(args: Record<string, unknown>): string {
