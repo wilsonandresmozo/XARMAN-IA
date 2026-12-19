@@ -384,7 +384,8 @@ export default function SettingsModal({
                     <strong>Voz activada</strong>
                     <small>
                       Dictado y respuestas habladas. Con clave de OpenAI usa su voz premium; sin
-                      ella dicta con Whisper local y habla con la voz de Edge/Windows.
+                      ella dicta con Whisper local y habla con Piper en español o la voz de
+                      Windows.
                     </small>
                   </span>
                 </label>
@@ -433,6 +434,22 @@ export default function SettingsModal({
                     </select>
                   </label>
                 </div>
+                <label className="field">
+                  <span>Voz local sin OpenAI (cuando no hay clave)</span>
+                  <select
+                    value={draft.local_tts_voice}
+                    onChange={(e) =>
+                      setDraft({ ...draft, local_tts_voice: e.target.value })
+                    }
+                  >
+                    <option value="es_MX-ald-medium">
+                      Piper · es_MX-ald — masculina, español latino (recomendada)
+                    </option>
+                    <option value="windows">
+                      Microsoft David — voz de Windows (SAPI, acento inglés)
+                    </option>
+                  </select>
+                </label>
               </section>
 
               <section className="settings-card">

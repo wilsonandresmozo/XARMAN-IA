@@ -55,4 +55,23 @@ Write-Host 'Verificando Whisper y preparando el modelo base (se descarga una sol
 & $vpy -c "from faster_whisper import WhisperModel; WhisperModel('base', device='cpu', compute_type='int8'); print('Voz local lista')"
 if ($LASTEXITCODE -ne 0) { throw 'No se pudo preparar el modelo de Whisper.' }
 
-Write-Host "Dictado local instalado en: $venvDir"
+Write-Host 'Instalando voz neuronal local en español (Piper)...'
+& $vpy -m pip install --disable-pip-version-check --quiet piper-tts
+if ($LASTEXITCODE -eq 0) {
+  $voiceDir = Join-Path $appData 'Xarman\voices\piper'
+  New-Item -ItemType Directory -Force -Path $voiceDir | Out-Null
+  $model = Join-Path $voiceDir 'es_MX-ald-medium.onnx'
+  $config = Join-Path $voiceDir 'es_MX-ald-medium.onnx.json'
+  $baseUrl = 'https://huggingface.co/rhasspy/piper-voices/resolve/main/es/es_MX/ald/medium/es_MX-ald-medium'
+  try {
+    if (-not (Test-Path $model)) { Invoke-WebRequest "$baseUrl.onnx" -OutFile $model -UseBasicParsing -TimeoutSec 300 }
+    if (-not (Test-Path $config)) { Invoke-WebRequest "$baseUrl.onnx.json" -OutFile $config -UseBasicParsing -TimeoutSec 60 }
+    Write-Host 'Voz Piper instalada (es_MX-ald-medium, español latino masculino).'
+  } catch {
+    Write-Host "[AVISO] No se pudo descargar la voz Piper: $($_.Exception.Message). Se usara la voz de Windows."
+  }
+} else {
+  Write-Host '[AVISO] No se pudo instalar Piper; se usara la voz de Windows.'
+}
+
+Write-Host "Dictado y voz local instalados en: $venvDir"

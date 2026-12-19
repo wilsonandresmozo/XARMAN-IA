@@ -261,6 +261,198 @@ export function warmupLocalWhisper(model: string): void {
   });
 }
 
+// ---------------------------------------------------------------------------
+// TTS neuronal local con Piper (español, sin claves): trabajador persistente
+// ---------------------------------------------------------------------------
+
+function appDataDir(): string {
+  return process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
+}
+
+function piperVoiceDir(): string {
+  return path.join(appDataDir(), "Xarman", "voices", "piper");
+}
+
+function piperScriptPath(): string {
+  return path.resolve(__dirname, "..", "scripts", "tts_local.py");
+}
+
+interface PiperPending {
+  resolve: () => void;
+  reject: (error: Error) => void;
+  timer: NodeJS.Timeout;
+}
+
+interface PiperResponse {
+  id?: string;
+  ok?: boolean;
+  error?: string;
+}
+
+class LocalPiperWorker {
+  private child: ChildProcessWithoutNullStreams | null = null;
+  private buffer = "";
+  private readonly pending = new Map<string, PiperPending>();
+
+  private failAll(error: Error): void {
+    for (const [, item] of this.pending) {
+      clearTimeout(item.timer);
+      item.reject(error);
+    }
+    this.pending.clear();
+  }
+
+  private handleData(chunk: string): void {
+    this.buffer += chunk;
+    let newline = this.buffer.indexOf("\n");
+    while (newline >= 0) {
+      const line = this.buffer.slice(0, newline).trim();
+      this.buffer = this.buffer.slice(newline + 1);
+      newline = this.buffer.indexOf("\n");
+      if (!line) continue;
+      let message: PiperResponse;
+      try {
+        message = JSON.parse(line) as PiperResponse;
+      } catch {
+        continue;
+      }
+      const key = String(message.id ?? "");
+      const item = this.pending.get(key);
+      if (!item) continue;
+      this.pending.delete(key);
+      clearTimeout(item.timer);
+      if (message.error) item.reject(new Error(`Voz Piper: ${message.error}`));
+      else item.resolve();
+    }
+  }
+
+  private ensureChild(): void {
+    if (this.child && this.child.exitCode === null && !this.child.killed) return;
+    const python = voiceVenvPython();
+    const script = piperScriptPath();
+    if (!fs.existsSync(python)) {
+      throw new Error("El entorno de voz local (Whisper/Piper) no está instalado.");
+    }
+    if (!fs.existsSync(script)) {
+      throw new Error("No se encontró scripts\\tts_local.py.");
+    }
+    const child = spawn(python, [script, "--worker"], {
+      windowsHide: true,
+      stdio: ["pipe", "pipe", "pipe"],
+      env: {
+        ...process.env,
+        PYTHONIOENCODING: "utf-8",
+        HF_HUB_DISABLE_SYMLINKS_WARNING: "1",
+        HF_HUB_DISABLE_TELEMETRY: "1",
+      },
+    });
+    this.child = child;
+    this.buffer = "";
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => this.handleData(chunk));
+    child.stderr.on("data", () => {
+      /* advertencias de Python: ignorar */
+    });
+    child.on("error", (error) => {
+      if (this.child === child) this.child = null;
+      this.failAll(new Error(`No se pudo iniciar la voz Piper: ${error.message}`));
+    });
+    child.on("exit", () => {
+      if (this.child === child) this.child = null;
+      this.failAll(new Error("La voz Piper se cerró inesperadamente."));
+    });
+  }
+
+  private request(payload: Record<string, unknown>, timeoutMs: number): Promise<void> {
+    this.ensureChild();
+    const child = this.child;
+    if (!child) return Promise.reject(new Error("La voz Piper no está disponible."));
+    const id = randomUUID();
+    return new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error("La voz Piper tardó demasiado."));
+      }, timeoutMs);
+      this.pending.set(id, { resolve, reject, timer });
+      try {
+        child.stdin.write(`${JSON.stringify({ id, ...payload })}\n`);
+      } catch (error) {
+        this.pending.delete(id);
+        clearTimeout(timer);
+        reject(
+          new Error(
+            `No se pudo enviar texto a la voz Piper: ${error instanceof Error ? error.message : String(error)}`,
+          ),
+        );
+      }
+    });
+  }
+
+  warmup(modelPath: string): Promise<void> {
+    return this.request({ warmup: true, model: modelPath }, 120_000);
+  }
+
+  synthesize(text: string, outPath: string, modelPath: string): Promise<void> {
+    return this.request({ text, model: modelPath, out: outPath }, 60_000);
+  }
+
+  dispose(): void {
+    this.failAll(new Error("Voz Piper detenida."));
+    try {
+      this.child?.kill();
+    } catch {
+      /* ignorar */
+    }
+    this.child = null;
+  }
+}
+
+export const localPiper = new LocalPiperWorker();
+process.once("exit", () => localPiper.dispose());
+
+function piperModelPath(voice: string): string | null {
+  if (!/^[A-Za-z0-9_.-]+$/.test(voice)) return null;
+  return path.join(piperVoiceDir(), `${voice}.onnx`);
+}
+
+/** Precarga el modelo Piper en segundo plano (si está instalado). */
+export function warmupLocalTts(store: Store): void {
+  const voice = store.settings.local_tts_voice || "";
+  if (!voice || voice === "windows") return;
+  try {
+    const model = piperModelPath(voice);
+    if (!model) return;
+    if (!fs.existsSync(model) || !fs.existsSync(`${model}.json`)) return;
+    if (!fs.existsSync(piperScriptPath()) || !fs.existsSync(voiceVenvPython())) return;
+    localPiper.warmup(model).catch(() => {
+      /* se reintentará al sintetizar */
+    });
+  } catch {
+    /* ignorar */
+  }
+}
+
+async function synthesizeWithPiper(text: string, voice: string): Promise<SpeechOut> {
+  const model = piperModelPath(voice);
+  if (!model || !fs.existsSync(model) || !fs.existsSync(`${model}.json`)) {
+    throw new Error("La voz Piper seleccionada no está descargada.");
+  }
+  const wavPath = path.join(os.tmpdir(), `xarman-piper-${randomUUID()}.wav`);
+  try {
+    await localPiper.synthesize(text, wavPath, model);
+    if (!fs.existsSync(wavPath)) throw new Error("La voz Piper no generó audio.");
+    const bytes = fs.readFileSync(wavPath);
+    if (bytes.length === 0) throw new Error("La voz Piper devolvió audio vacío.");
+    return { audio_base64: bytes.toString("base64"), mime: "audio/wav" };
+  } finally {
+    try {
+      fs.unlinkSync(wavPath);
+    } catch {
+      /* ignorar */
+    }
+  }
+}
+
 /** Dictado local sin claves usando faster-whisper (requiere audio WAV del frontend). */
 async function transcribeLocal(store: Store, raw: string): Promise<string> {
   let bytes: Buffer;
@@ -288,15 +480,25 @@ async function transcribeLocal(store: Store, raw: string): Promise<string> {
 /**
  * Genera voz a partir de texto:
  * - Si hay clave de OpenAI: usa su API de voz (mp3).
- * - Si no: usa la voz local de Windows (SAPI, WAV), sin claves ni internet.
+ * - Si no: usa la voz neuronal local Piper (español, WAV) y, si falla o se elige
+ *   "windows", la voz SAPI de Windows. Sin claves ni internet.
  */
 export async function synthesizeSpeech(store: Store, text: string): Promise<SpeechOut> {
-  const apiKey = openaiKey(store);
-  if (!apiKey) {
-    return synthesizeWithWindows(text);
-  }
   const input = text.trim().slice(0, 4000);
   if (!input) throw new Error("No hay texto para sintetizar.");
+
+  const apiKey = openaiKey(store);
+  if (!apiKey) {
+    const localVoice = store.settings.local_tts_voice || "es_MX-ald-medium";
+    if (localVoice !== "windows") {
+      try {
+        return await synthesizeWithPiper(input, localVoice);
+      } catch {
+        /* si Piper no está disponible, se usa la voz de Windows */
+      }
+    }
+    return synthesizeWithWindows(input);
+  }
 
   const res = await providerFetch(
     `${OPENAI_BASE_URL}/audio/speech`,

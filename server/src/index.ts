@@ -21,7 +21,7 @@ import {
   Store,
   type AppSettings,
 } from "./state";
-import { synthesizeSpeech, transcribeAudio, warmupLocalWhisper } from "./voice";
+import { synthesizeSpeech, transcribeAudio, warmupLocalTts, warmupLocalWhisper } from "./voice";
 
 const HOST = "127.0.0.1";
 const PORT = Number(process.env.XARMAN_PORT || 4765);
@@ -515,6 +515,7 @@ server.on("error", async (error: NodeJS.ErrnoException) => {
 server.listen(PORT, HOST, () => {
   console.log(`[Xarman] Servidor local listo en http://${HOST}:${PORT}`);
   warmupLocalWhisper(store.settings.local_stt_model || "base");
+  warmupLocalTts(store);
   if (!NO_OPEN) {
     openAppWindow();
     // Si la ventana nunca llega a conectarse (p. ej. Edge no abrió), no dejamos el proceso colgado.

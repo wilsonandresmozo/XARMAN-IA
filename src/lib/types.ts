@@ -16,6 +16,7 @@ export interface AppSettings {
   wake_word: string;
   gate_model: string;
   local_stt_model: string;
+  local_tts_voice: string;
 }
 
 export interface ProviderPreset {
