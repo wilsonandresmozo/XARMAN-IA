@@ -51,8 +51,8 @@ if ($LASTEXITCODE -ne 0) { throw 'No se pudo instalar faster-whisper.' }
 
 $env:HF_HUB_DISABLE_SYMLINKS_WARNING = '1'
 $env:HF_HUB_DISABLE_TELEMETRY = '1'
-Write-Host 'Verificando Whisper y preparando el modelo small (se descarga una sola vez)...'
-& $vpy -c "from faster_whisper import WhisperModel; WhisperModel('small', device='cpu', compute_type='int8'); print('Voz local lista')"
+Write-Host 'Verificando Whisper y preparando el modelo base (se descarga una sola vez)...'
+& $vpy -c "from faster_whisper import WhisperModel; WhisperModel('base', device='cpu', compute_type='int8'); print('Voz local lista')"
 if ($LASTEXITCODE -ne 0) { throw 'No se pudo preparar el modelo de Whisper.' }
 
 Write-Host "Dictado local instalado en: $venvDir"

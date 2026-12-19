@@ -78,7 +78,9 @@ flowchart LR
 | Herramienta | Riesgo | Qué hace |
 | --- | --- | --- |
 | `get_system_info` | 🟢 safe | OS, CPU, RAM, discos, uptime y hora local reales. |
-| `open_application` | 🟢 safe | Abre una app de Windows (`notepad`, `chrome`, `explorer`…). |
+| `open_application` | 🟢 safe | Abre apps reales resolviendo rutas conocidas y accesos directos del menú Inicio (`OpenCode`, `notepad`, `chrome`, `brave`, `code`…). Si no existe, lo dice. |
+| `list_open_windows` | 🟢 safe | Lista procesos con ventana visible (`proceso | título`). |
+| `close_application` | 🟡 confirm | Cierra navegadores (`name='browser'`) o una app concreta; nunca cierra Xarman/node/procesos del sistema y avisa si Edge aloja la ventana de Xarman. |
 | `open_url` | 🟢 safe | Abre una URL http/https en el navegador. |
 | `list_directory` | 🟢 safe | Lista una carpeta dentro del home. |
 | `read_text_file` | 🟢 safe | Lee un archivo de texto (máx. 24 000 caracteres). |

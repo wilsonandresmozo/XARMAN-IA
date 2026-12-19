@@ -25,19 +25,43 @@ export function toolSpecs(): ToolSpec[] {
     {
       name: "open_application",
       description:
-        "Abre una aplicación o programa instalado en Windows (por ejemplo 'notepad', 'calc', 'chrome', 'explorer', 'code'). No inventes que la abriste: llama esta herramienta.",
+        "Abre una aplicación instalada en Windows (por ejemplo 'OpenCode', 'notepad', 'calc', 'chrome', 'edge', 'brave', 'code', 'spotify', 'whatsapp'). Resuelve accesos directos del menú Inicio y rutas conocidas. No inventes que la abriste: llama esta herramienta y comprueba el resultado.",
       parameters: {
         type: "OBJECT",
         properties: {
           name: {
             type: "STRING",
             description:
-              "Nombre o comando de la aplicación a abrir (ej. 'notepad', 'chrome', 'explorer').",
+              "Nombre de la aplicación a abrir (ej. 'opencode', 'notepad', 'chrome', 'brave', 'code').",
           },
         },
         required: ["name"],
       },
       risk: "safe",
+    },
+    {
+      name: "list_open_windows",
+      description:
+        "Lista las aplicaciones abiertas con ventana visible (proceso y título). Úsala antes de cerrar aplicaciones o cuando el usuario pregunte qué tiene abierto.",
+      parameters: { type: "OBJECT", properties: {}, required: [] },
+      risk: "safe",
+    },
+    {
+      name: "close_application",
+      description:
+        "Cierra aplicaciones abiertas. Usa name='browser' para cerrar los navegadores (Chrome, Edge, Firefox, Brave, Opera, Vivaldi). Usa un nombre concreto ('opencode', 'notepad', 'spotify', 'discord', 'code', 'whatsapp'…) solo si el usuario pidió cerrar ESA aplicación. IMPORTANTE: si el usuario dice 'cierra X y abre Y' o 'cierra X y ahora Y', cierra únicamente X y luego abre Y con open_application; nunca cierres Y. No cierres Xarman ni OpenCode sin una petición explícita e inequívoca.",
+      parameters: {
+        type: "OBJECT",
+        properties: {
+          name: {
+            type: "STRING",
+            description:
+              "'browser' para todos los navegadores, o el nombre de una aplicación concreta a cerrar.",
+          },
+        },
+        required: ["name"],
+      },
+      risk: "confirm",
     },
     {
       name: "open_url",
@@ -406,6 +430,226 @@ function launchDetachedWindows(args: string[]): void {
 }
 
 // ---------------------------------------------------------------------------
+// Resolución de aplicaciones instaladas (para abrirlas de forma fiable)
+// ---------------------------------------------------------------------------
+
+interface ResolvedApp {
+  kind: "exe" | "lnk" | "command";
+  target: string;
+  label: string;
+}
+
+function normalizeAppName(name: string): string {
+  return name
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/^.*[\\/]/, "")
+    .replace(/\.(exe|lnk)$/i, "")
+    .replace(/[^a-z0-9+ ._-]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const BUILTIN_COMMANDS: Record<string, string> = {
+  notepad: "notepad.exe",
+  "bloc de notas": "notepad.exe",
+  calc: "calc.exe",
+  calculadora: "calc.exe",
+  mspaint: "mspaint.exe",
+  paint: "mspaint.exe",
+  explorer: "explorer.exe",
+  explorador: "explorer.exe",
+  "explorador de archivos": "explorer.exe",
+  cmd: "cmd.exe",
+  "simbolo del sistema": "cmd.exe",
+  powershell: "powershell.exe",
+  pwsh: "pwsh.exe",
+  wt: "wt.exe",
+  terminal: "wt.exe",
+  taskmgr: "taskmgr.exe",
+  "administrador de tareas": "taskmgr.exe",
+  control: "control.exe",
+  "panel de control": "control.exe",
+  msconfig: "msconfig.exe",
+  winver: "winver.exe",
+  regedit: "regedit.exe",
+};
+
+function appCandidatePaths(norm: string): string[] {
+  const local = process.env.LOCALAPPDATA ?? "";
+  const roaming = process.env.APPDATA ?? "";
+  const pf = process.env.ProgramFiles ?? "C:\\Program Files";
+  const pf86 = process.env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)";
+
+  const opencode = [
+    path.join(local, "Programs", "ai.opencode.desktop", "OpenCode.exe"),
+    path.join(local, "Programs", "OpenCode", "OpenCode.exe"),
+    path.join(local, "Programs", "opencode", "OpenCode.exe"),
+  ];
+  const edge = [
+    path.join(pf86, "Microsoft", "Edge", "Application", "msedge.exe"),
+    path.join(pf, "Microsoft", "Edge", "Application", "msedge.exe"),
+  ];
+  const chrome = [
+    path.join(pf, "Google", "Chrome", "Application", "chrome.exe"),
+    path.join(pf86, "Google", "Chrome", "Application", "chrome.exe"),
+    path.join(local, "Google", "Chrome", "Application", "chrome.exe"),
+  ];
+  const brave = [
+    path.join(local, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
+    path.join(pf, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
+    path.join(pf86, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
+  ];
+  const firefox = [
+    path.join(pf, "Mozilla Firefox", "firefox.exe"),
+    path.join(pf86, "Mozilla Firefox", "firefox.exe"),
+  ];
+  const vscode = [
+    path.join(local, "Programs", "Microsoft VS Code", "Code.exe"),
+    path.join(pf, "Microsoft VS Code", "Code.exe"),
+  ];
+
+  const map: Record<string, string[]> = {
+    opencode,
+    "opencode desktop": opencode,
+    edge,
+    msedge: edge,
+    "microsoft edge": edge,
+    chrome,
+    "google chrome": chrome,
+    brave,
+    "brave browser": brave,
+    firefox,
+    "mozilla firefox": firefox,
+    opera: [
+      path.join(local, "Programs", "Opera", "opera.exe"),
+      path.join(pf, "Opera", "opera.exe"),
+    ],
+    "opera gx": [path.join(local, "Programs", "Opera GX", "opera.exe")],
+    vivaldi: [
+      path.join(local, "Vivaldi", "Application", "vivaldi.exe"),
+      path.join(pf, "Vivaldi", "Application", "vivaldi.exe"),
+    ],
+    code: vscode,
+    vscode: vscode,
+    "vs code": vscode,
+    spotify: [
+      path.join(roaming, "Spotify", "Spotify.exe"),
+      path.join(pf86, "Spotify", "Spotify.exe"),
+    ],
+    steam: [
+      path.join(pf86, "Steam", "steam.exe"),
+      path.join(pf, "Steam", "steam.exe"),
+    ],
+  };
+  return map[norm] ?? [];
+}
+
+function startMenuDirs(): string[] {
+  return [
+    path.join(process.env.APPDATA ?? "", "Microsoft", "Windows", "Start Menu", "Programs"),
+    path.join(process.env.ProgramData ?? "C:\\ProgramData", "Microsoft", "Windows", "Start Menu", "Programs"),
+    path.join(process.env.USERPROFILE ?? os.homedir(), "Desktop"),
+    path.join(process.env.PUBLIC ?? "C:\\Users\\Public", "Desktop"),
+  ].filter((dir) => dir && fs.existsSync(dir));
+}
+
+function findShortcut(norm: string): string | null {
+  const wanted = norm.replace(/\s+/g, " ").trim();
+  if (!wanted) return null;
+  const queue: Array<{ dir: string; depth: number }> = startMenuDirs().map((dir) => ({ dir, depth: 0 }));
+  let containsMatch: string | null = null;
+  let visited = 0;
+  while (queue.length > 0 && visited < 4000) {
+    const { dir, depth } = queue.shift()!;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      visited++;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (depth < 5) queue.push({ dir: full, depth: depth + 1 });
+        continue;
+      }
+      if (!entry.name.toLowerCase().endsWith(".lnk")) continue;
+      const baseNorm = normalizeAppName(entry.name);
+      if (baseNorm === wanted) return full;
+      if (
+        !containsMatch &&
+        wanted.length >= 4 &&
+        (baseNorm.includes(wanted) || wanted.includes(baseNorm))
+      ) {
+        containsMatch = full;
+      }
+    }
+  }
+  return containsMatch;
+}
+
+/** Resuelve el nombre de una aplicación a una ruta/ejecutable/comando existente. */
+export function resolveApplication(input: string): ResolvedApp | null {
+  const raw = input.trim().replace(/^["']+|["']+$/g, "");
+  if (!raw) return null;
+
+  if ((raw.includes("\\") || raw.includes("/")) && fs.existsSync(raw)) {
+    const ext = path.extname(raw).toLowerCase();
+    if (ext === ".lnk") return { kind: "lnk", target: raw, label: path.basename(raw, ext) };
+    if (ext === ".exe" || ext === "") {
+      return { kind: "exe", target: raw, label: path.basename(raw, ext) };
+    }
+    return null;
+  }
+
+  const norm = normalizeAppName(raw);
+  if (!norm) return null;
+
+  for (const candidate of appCandidatePaths(norm)) {
+    if (fs.existsSync(candidate)) {
+      return { kind: "exe", target: candidate, label: path.basename(candidate, path.extname(candidate)) };
+    }
+  }
+  const builtin = BUILTIN_COMMANDS[norm];
+  if (builtin) return { kind: "command", target: builtin, label: raw };
+  const lnk = findShortcut(norm);
+  if (lnk) return { kind: "lnk", target: lnk, label: path.basename(lnk, ".lnk") };
+  return null;
+}
+
+function launchResolvedApp(app: ResolvedApp): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child =
+      app.kind === "exe"
+        ? spawn(app.target, [], {
+            detached: true,
+            stdio: "ignore",
+            cwd: path.dirname(app.target),
+          })
+        : spawn("cmd", ["/C", "start", "", app.target], {
+            detached: true,
+            stdio: "ignore",
+            windowsHide: true,
+          });
+    let settled = false;
+    child.once("error", (error) => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    });
+    child.once("spawn", () => {
+      if (settled) return;
+      settled = true;
+      child.unref();
+      resolve();
+    });
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Ejecución de herramientas
 // ---------------------------------------------------------------------------
 
@@ -419,6 +663,10 @@ export async function executeTool(
       return toolSystemInfo();
     case "open_application":
       return toolOpenApplication(args);
+    case "list_open_windows":
+      return toolListOpenWindows();
+    case "close_application":
+      return toolCloseApplication(args);
     case "open_url":
       return toolOpenUrl(args);
     case "list_directory":
@@ -482,12 +730,138 @@ function toolSystemInfo(): string {
   return JSON.stringify(info, null, 2);
 }
 
-function toolOpenApplication(args: Record<string, unknown>): string {
+async function toolOpenApplication(args: Record<string, unknown>): Promise<string> {
   const name = argStr(args, "name");
   if (!name) throw new Error("Falta el parámetro 'name'.");
   if (/[&|;<>^%"'\r\n]/.test(name)) throw new Error("Nombre de aplicación no permitido.");
-  launchDetachedWindows([name]);
-  return `Aplicación lanzada: ${name}`;
+  const resolved = resolveApplication(name);
+  if (!resolved) {
+    throw new Error(
+      `No encontré la aplicación '${name}'. ¿Está instalada? Puedes usar list_open_windows o darme su nombre exacto.`,
+    );
+  }
+  try {
+    await launchResolvedApp(resolved);
+  } catch (error) {
+    throw new Error(
+      `No se pudo abrir '${name}': ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  return `Aplicación abierta: ${resolved.label}`;
+}
+
+async function toolListOpenWindows(): Promise<string> {
+  const script =
+    "[Console]::OutputEncoding=[Text.Encoding]::UTF8; " +
+    "Get-Process | Where-Object { $_.MainWindowTitle } | Sort-Object ProcessName | " +
+    "ForEach-Object { \"$($_.ProcessName) | $($_.MainWindowTitle)\" }";
+  const result = await runProcess(
+    "powershell",
+    ["-NoProfile", "-NonInteractive", "-Command", script],
+    { timeoutMs: 12_000 },
+  );
+  if (result.timedOut) throw new Error("Listar las ventanas abiertas tardó demasiado.");
+  const { text, code } = combineOutput(result);
+  if (code !== 0) {
+    throw new Error(`No se pudieron listar las ventanas: ${result.stderr.trim() || text}`);
+  }
+  return truncate(text, 4000);
+}
+
+const BROWSER_PROCESSES = [
+  "chrome",
+  "msedge",
+  "firefox",
+  "brave",
+  "opera",
+  "opera_gx",
+  "vivaldi",
+];
+
+const CLOSE_ALIASES: Record<string, string[]> = {
+  browser: BROWSER_PROCESSES,
+  navegador: BROWSER_PROCESSES,
+  navegadores: BROWSER_PROCESSES,
+  "el navegador": BROWSER_PROCESSES,
+  edge: ["msedge"],
+  msedge: ["msedge"],
+  "microsoft edge": ["msedge"],
+  chrome: ["chrome"],
+  "google chrome": ["chrome"],
+  brave: ["brave"],
+  firefox: ["firefox"],
+  opera: ["opera", "opera_gx"],
+  "opera gx": ["opera_gx"],
+  vivaldi: ["vivaldi"],
+  notepad: ["notepad"],
+  "bloc de notas": ["notepad"],
+  calculadora: ["CalculatorApp", "calc", "Calculator"],
+  calc: ["CalculatorApp", "calc", "Calculator"],
+  spotify: ["Spotify"],
+  discord: ["Discord"],
+  whatsapp: ["WhatsApp"],
+  telegram: ["Telegram"],
+  code: ["Code"],
+  vscode: ["Code"],
+  "vs code": ["Code"],
+  opencode: ["OpenCode", "opencode"],
+  "open code": ["OpenCode", "opencode"],
+  steam: ["steam"],
+  "epic games": ["EpicGamesLauncher"],
+  word: ["WINWORD"],
+  excel: ["EXCEL"],
+  powerpoint: ["POWERPNT"],
+  paint: ["mspaint"],
+};
+
+async function toolCloseApplication(args: Record<string, unknown>): Promise<string> {
+  const raw = argStr(args, "name");
+  if (!raw) throw new Error("Falta el parámetro 'name'.");
+  const norm = normalizeAppName(raw);
+  let targets = CLOSE_ALIASES[norm];
+  if (!targets) {
+    if (!/^[A-Za-z0-9_.-]+$/.test(raw)) {
+      throw new Error("Nombre de aplicación no permitido para cerrar.");
+    }
+    targets = [raw];
+  }
+
+  const script =
+    "[Console]::OutputEncoding=[Text.Encoding]::UTF8; " +
+    "$ErrorActionPreference='SilentlyContinue'; " +
+    "$targets = $env:XARMAN_CLOSE_TARGETS | ConvertFrom-Json; " +
+    "$protected = @('explorer','svchost','lsass','csrss','wininit','winlogon','services','system','registry','smss','dwm','taskhostw','sihost','fontdrvhost','conhost','searchhost','startmenuexperiencehost','shellexperiencehost','textinputhost','applicationframehost','node','powershell','pwsh','cmd','wscript','xarman'); " +
+    "$closed=@(); $skipped=@(); " +
+    "foreach ($t in $targets) { " +
+    "  $name=[string]$t; $low=$name.ToLower(); " +
+    "  if ($protected -contains $low) { $skipped += \"$name (protegido)\"; continue } " +
+    "  if ($low -eq 'msedge' -or $low -eq 'chrome') { " +
+    "    $hostProc = Get-CimInstance Win32_Process -Filter \"Name='$name.exe'\" | Where-Object { $_.CommandLine -match '--app=http://(127\\.0\\.0\\.1|localhost):\\d+' }; " +
+    "    if ($hostProc) { $skipped += \"$name (aloja la ventana de Xarman)\"; continue } " +
+    "  } " +
+    "  $procs=@(Get-Process -Name $name -ErrorAction SilentlyContinue); " +
+    "  if ($procs.Count -eq 0) { continue } " +
+    "  $count=$procs.Count; " +
+    "  $procs | Stop-Process -Force -ErrorAction SilentlyContinue; " +
+    "  $closed += \"$name ($count)\"; " +
+    "} " +
+    "if ($closed.Count -gt 0) { Write-Output ('Cerrados: ' + ($closed -join ', ')) } else { Write-Output 'No habia procesos abiertos que cerrar.' }; " +
+    "if ($skipped.Count -gt 0) { Write-Output ('No cerrados: ' + ($skipped -join ', ')) }";
+
+  const result = await runProcess(
+    "powershell",
+    ["-NoProfile", "-NonInteractive", "-Command", script],
+    {
+      env: { ...process.env, XARMAN_CLOSE_TARGETS: JSON.stringify(targets) },
+      timeoutMs: 20_000,
+    },
+  );
+  if (result.timedOut) throw new Error("Cerrar la aplicación tardó demasiado.");
+  const { text, code } = combineOutput(result);
+  if (code !== 0) {
+    throw new Error(`No se pudo cerrar la aplicación: ${result.stderr.trim() || text}`);
+  }
+  return text;
 }
 
 function toolOpenUrl(args: Record<string, unknown>): string {

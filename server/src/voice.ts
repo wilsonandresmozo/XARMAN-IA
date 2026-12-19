@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -106,6 +106,161 @@ function localScriptPath(): string {
   return path.resolve(__dirname, "..", "scripts", "stt_local.py");
 }
 
+interface PendingTranscription {
+  resolve: (text: string) => void;
+  reject: (error: Error) => void;
+  timer: NodeJS.Timeout;
+}
+
+interface WorkerResponse {
+  id?: string;
+  text?: string;
+  error?: string;
+}
+
+/**
+ * Trabajador persistente de Whisper (Python): carga el modelo una sola vez y
+ * responde por stdin/stdout en formato JSON-lines. Evita pagar ~2-3 s de arranque
+ * y carga del modelo en cada frase.
+ */
+class LocalWhisperWorker {
+  private child: ChildProcessWithoutNullStreams | null = null;
+  private buffer = "";
+  private readonly pending = new Map<string, PendingTranscription>();
+
+  private failAll(error: Error): void {
+    for (const [, item] of this.pending) {
+      clearTimeout(item.timer);
+      item.reject(error);
+    }
+    this.pending.clear();
+  }
+
+  private handleData(chunk: string): void {
+    this.buffer += chunk;
+    let newline = this.buffer.indexOf("\n");
+    while (newline >= 0) {
+      const line = this.buffer.slice(0, newline).trim();
+      this.buffer = this.buffer.slice(newline + 1);
+      newline = this.buffer.indexOf("\n");
+      if (!line) continue;
+      let message: WorkerResponse;
+      try {
+        message = JSON.parse(line) as WorkerResponse;
+      } catch {
+        continue;
+      }
+      const key = String(message.id ?? "");
+      const item = this.pending.get(key);
+      if (!item) continue;
+      this.pending.delete(key);
+      clearTimeout(item.timer);
+      if (message.error) {
+        item.reject(new Error(`Error del dictado local: ${message.error}`));
+      } else {
+        item.resolve((message.text ?? "").trim());
+      }
+    }
+  }
+
+  private ensureChild(): void {
+    if (this.child && this.child.exitCode === null && !this.child.killed) return;
+
+    const python = voiceVenvPython();
+    const script = localScriptPath();
+    if (!fs.existsSync(python)) {
+      throw new Error(
+        "El dictado local (Whisper) no está instalado. Ejecuta Instalar.bat o scripts\\instalar-voz-local.ps1, o agrega una clave de OpenAI.",
+      );
+    }
+    if (!fs.existsSync(script)) {
+      throw new Error("No se encontró el script de dictado local (scripts\\stt_local.py).");
+    }
+
+    const child = spawn(python, [script, "--worker"], {
+      windowsHide: true,
+      stdio: ["pipe", "pipe", "pipe"],
+      env: {
+        ...process.env,
+        PYTHONIOENCODING: "utf-8",
+        HF_HUB_DISABLE_SYMLINKS_WARNING: "1",
+        HF_HUB_DISABLE_TELEMETRY: "1",
+      },
+    });
+    this.child = child;
+    this.buffer = "";
+
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => this.handleData(chunk));
+    child.stderr.on("data", () => {
+      /* advertencias de Python/HuggingFace: se ignoran para no ensuciar */
+    });
+    child.on("error", (error) => {
+      if (this.child === child) this.child = null;
+      this.failAll(new Error(`No se pudo iniciar el dictado local: ${error.message}`));
+    });
+    child.on("exit", () => {
+      if (this.child === child) this.child = null;
+      this.failAll(new Error("El dictado local se cerró inesperadamente."));
+    });
+  }
+
+  private request(payload: Record<string, unknown>, timeoutMs: number): Promise<string> {
+    this.ensureChild();
+    const child = this.child;
+    if (!child) return Promise.reject(new Error("El dictado local no está disponible."));
+    const id = randomUUID();
+    return new Promise<string>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error("El dictado local tardó demasiado (tiempo de espera agotado)."));
+      }, timeoutMs);
+      this.pending.set(id, { resolve, reject, timer });
+      try {
+        child.stdin.write(`${JSON.stringify({ id, ...payload })}\n`);
+      } catch (error) {
+        this.pending.delete(id);
+        clearTimeout(timer);
+        reject(
+          new Error(
+            `No se pudo enviar el audio al dictado local: ${error instanceof Error ? error.message : String(error)}`,
+          ),
+        );
+      }
+    });
+  }
+
+  transcribe(wavPath: string, lang: string, model: string): Promise<string> {
+    return this.request({ wav: wavPath, lang, model }, 90_000);
+  }
+
+  /** Carga el modelo en segundo plano para que la primera frase no espere. */
+  warmup(model: string): Promise<string> {
+    return this.request({ warmup: true, model }, 120_000);
+  }
+
+  dispose(): void {
+    this.failAll(new Error("Dictado local detenido."));
+    try {
+      this.child?.kill();
+    } catch {
+      /* ignorar */
+    }
+    this.child = null;
+  }
+}
+
+export const localWhisper = new LocalWhisperWorker();
+process.once("exit", () => localWhisper.dispose());
+
+/** Precarga perezosa del dictado local (no rompe si Whisper no está instalado). */
+export function warmupLocalWhisper(model: string): void {
+  if (!fs.existsSync(voiceVenvPython())) return;
+  localWhisper.warmup(model).catch(() => {
+    /* se reintentará en la primera transcripción */
+  });
+}
+
 /** Dictado local sin claves usando faster-whisper (requiere audio WAV del frontend). */
 async function transcribeLocal(store: Store, raw: string): Promise<string> {
   let bytes: Buffer;
@@ -116,64 +271,11 @@ async function transcribeLocal(store: Store, raw: string): Promise<string> {
   }
   if (bytes.length === 0) throw new Error("El audio recibido está vacío.");
 
-  const python = voiceVenvPython();
-  const script = localScriptPath();
-  if (!fs.existsSync(python)) {
-    throw new Error(
-      "El dictado local (Whisper) no está instalado. Ejecuta Instalar.bat o scripts\\instalar-voz-local.ps1, o agrega una clave de OpenAI.",
-    );
-  }
-  if (!fs.existsSync(script)) {
-    throw new Error("No se encontró el script de dictado local (scripts\\stt_local.py).");
-  }
-
   const wavPath = path.join(os.tmpdir(), `xarman-stt-${randomUUID()}.wav`);
   fs.writeFileSync(wavPath, bytes);
   try {
-    const modelName = store.settings.local_stt_model || "small";
-    return await new Promise<string>((resolve, reject) => {
-      const child = spawn(python, [script, wavPath, "es", modelName], {
-        windowsHide: true,
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-      let stdout = "";
-      let stderr = "";
-      let settled = false;
-      const finish = (fn: () => void) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        fn();
-      };
-      const timer = setTimeout(() => {
-        try {
-          child.kill();
-        } catch {
-          /* ignorar */
-        }
-        finish(() =>
-          reject(new Error("El dictado local tardó demasiado (tiempo de espera agotado).")),
-        );
-      }, 120_000);
-
-      child.stdout.on("data", (chunk: Buffer) => {
-        if (stdout.length < 200_000) stdout += chunk.toString("utf8");
-      });
-      child.stderr.on("data", (chunk: Buffer) => {
-        if (stderr.length < 20_000) stderr += chunk.toString("utf8");
-      });
-      child.on("error", (error) => {
-        finish(() => reject(new Error(`No se pudo iniciar el dictado local: ${error.message}`)));
-      });
-      child.on("close", (code) => {
-        if (code === 0) {
-          finish(() => resolve(stdout.trim()));
-        } else {
-          const detail = stderr.trim().slice(-300) || `código ${code ?? -1}`;
-          finish(() => reject(new Error(`Error del dictado local: ${detail}`)));
-        }
-      });
-    });
+    const modelName = store.settings.local_stt_model || "base";
+    return await localWhisper.transcribe(wavPath, "es", modelName);
   } finally {
     try {
       fs.unlinkSync(wavPath);

@@ -1,19 +1,43 @@
 """Transcripcion local de voz con faster-whisper (sin API keys).
 
-Uso: python stt_local.py archivo.wav [idioma] [modelo]
-  - archivo.wav debe ser PCM 16-bit mono (cualquier frecuencia; se remuestrea a 16 kHz).
-  - idioma: codigo ISO ("es", "en", ...) o "auto". Por defecto "es".
-  - Modelo: argumento opcional o variable XARMAN_WHISPER_MODEL (por defecto "small").
+Dos modos:
+  1) Un solo archivo:
+       python stt_local.py archivo.wav [idioma] [modelo]
+  2) Trabajador persistente (mantiene el modelo cargado en memoria para responder rapido):
+       python stt_local.py --worker
+     Lee lineas JSON por stdin: {"id": "1", "wav": "ruta.wav", "lang": "es", "model": "small"}
+     Escribe lineas JSON por stdout: {"id": "1", "text": "..."} o {"id": "1", "error": "..."}
 
-Imprime unicamente el texto reconocido en stdout.
+El WAV debe ser PCM de 16 bits (cualquier frecuencia; se remuestrea a 16 kHz).
 """
 
+import json
 import os
 import sys
+import warnings
 import wave
+
+os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
+warnings.filterwarnings("ignore")
 
 import numpy as np
 from faster_whisper import WhisperModel
+
+DEFAULT_PROMPT = (
+    "Conversacion en espanol con Xarman, asistente personal en un PC con Windows. "
+    "Vocabulario: Xarman, PC, computadora, CPU, RAM, GPU, disco duro, memoria, "
+    "archivos, carpetas, escritorio, OpenCode, navegador, captura de pantalla, "
+    "bloc de notas, informacion del PC, hora, fecha."
+)
+
+_MODELS = {}
+
+
+def get_model(name: str) -> WhisperModel:
+    if name not in _MODELS:
+        _MODELS[name] = WhisperModel(name, device="cpu", compute_type="int8")
+    return _MODELS[name]
 
 
 def load_audio(path: str) -> np.ndarray:
@@ -43,40 +67,62 @@ def load_audio(path: str) -> np.ndarray:
     return data.astype(np.float32)
 
 
-def main() -> int:
-    if len(sys.argv) < 2:
-        sys.stderr.write("Uso: stt_local.py archivo.wav [idioma]\n")
-        return 2
-
-    audio_path = sys.argv[1]
-    lang_arg = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2].strip() else ""
-    lang = lang_arg or os.environ.get("XARMAN_STT_LANG") or "es"
-    model_arg = sys.argv[3] if len(sys.argv) > 3 and sys.argv[3].strip() else ""
-    model_name = model_arg or os.environ.get("XARMAN_WHISPER_MODEL") or "small"
-
-    # Vocabulario habitual para sesgar la transcripcion hacia los terminos que usa XARMAN.
-    prompt = (
-        "Conversacion en espanol con Xarman, asistente personal en un PC con Windows. "
-        "Vocabulario: Xarman, PC, computadora, CPU, RAM, GPU, disco duro, memoria, "
-        "archivos, carpetas, escritorio, OpenCode, navegador, captura de pantalla, "
-        "bloc de notas, informacion del PC, hora, fecha."
-    )
-
-    audio = load_audio(audio_path)
+def transcribe_file(path: str, lang: str, model_name: str) -> str:
+    audio = load_audio(path)
     if audio.size < 1600:  # menos de 0.1 s: silencio
-        return 0
-
-    model = WhisperModel(model_name, device="cpu", compute_type="int8")
+        return ""
+    model = get_model(model_name)
     segments, _info = model.transcribe(
         audio,
         language=None if lang == "auto" else lang,
         beam_size=2,
         condition_on_previous_text=False,
-        initial_prompt=prompt,
+        initial_prompt=DEFAULT_PROMPT,
         temperature=0.0,
     )
-    text = " ".join(segment.text.strip() for segment in segments).strip()
+    return " ".join(segment.text.strip() for segment in segments).strip()
 
+
+def run_worker() -> int:
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        req_id = None
+        try:
+            req = json.loads(line)
+            req_id = req.get("id")
+            lang = req.get("lang") or "es"
+            model_name = req.get("model") or "base"
+            if req.get("warmup"):
+                get_model(model_name)
+                text = ""
+            else:
+                text = transcribe_file(req["wav"], lang, model_name)
+            response = {"id": req_id, "text": text}
+        except Exception as error:  # noqa: BLE001 - se informa al cliente Node
+            response = {"id": req_id, "error": f"{type(error).__name__}: {error}"}
+        sys.stdout.write(json.dumps(response, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+    return 0
+
+
+def main() -> int:
+    if len(sys.argv) >= 2 and sys.argv[1] == "--worker":
+        return run_worker()
+    if len(sys.argv) < 2:
+        sys.stderr.write("Uso: stt_local.py archivo.wav [idioma] [modelo] | --worker\n")
+        return 2
+    audio_path = sys.argv[1]
+    lang = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2].strip() else "es"
+    model_name = (
+        sys.argv[3]
+        if len(sys.argv) > 3 and sys.argv[3].strip()
+        else (os.environ.get("XARMAN_WHISPER_MODEL") or "base")
+    )
+    text = transcribe_file(audio_path, lang, model_name)
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stdout.write(text)
     return 0

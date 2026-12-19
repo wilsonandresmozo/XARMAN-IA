@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Store } from "../server/src/state";
-import { executeTool, openaiTools } from "../server/src/tools";
+import { executeTool, openaiTools, resolveApplication } from "../server/src/tools";
 
 let failures = 0;
 function check(condition: boolean, label: string): void {
@@ -29,6 +29,27 @@ async function main(): Promise<void> {
       !/"type":"(OBJECT|STRING|INTEGER|BOOLEAN|NUMBER|ARRAY)"/.test(schemas) &&
         schemas.includes('"type":"object"'),
       "los esquemas de herramientas usan JSON Schema en minúsculas",
+    );
+
+    const opencode = resolveApplication("opencode");
+    check(
+      Boolean(opencode && fs.existsSync(opencode.target)),
+      "open_application resuelve OpenCode instalado",
+    );
+    const notepad = resolveApplication("bloc de notas");
+    check(Boolean(notepad), "open_application resuelve el bloc de notas");
+    check(
+      resolveApplication("app-inexistente-xyz") === null,
+      "open_application no finge apps inexistentes",
+    );
+
+    const windows = await executeTool(store, "list_open_windows", {});
+    check(windows.includes("|"), "list_open_windows lista ventanas (proceso | título)");
+
+    const closed = await executeTool(store, "close_application", { name: "explorer" });
+    check(
+      closed.includes("protegido") || closed.includes("No habia"),
+      "close_application protege procesos del sistema",
     );
 
     const info = JSON.parse(await executeTool(store, "get_system_info", {}));

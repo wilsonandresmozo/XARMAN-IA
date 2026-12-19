@@ -17,7 +17,8 @@ function gateProvider(store: Store): ResolvedProvider {
 }
 
 function buildRecentContext(store: Store): string {
-  const entries = store.history.slice(-6);
+  // Solo los dos últimos turnos y recortados: el clasificador debe ser rápido y barato.
+  const entries = store.history.slice(-2);
   const lines: string[] = [];
   for (const raw of entries) {
     if (!raw || typeof raw !== "object") continue;
@@ -27,7 +28,7 @@ function buildRecentContext(store: Store): string {
       typeof message.content === "string"
     ) {
       const who = message.role === "user" ? "Usuario" : "Xarman";
-      lines.push(`${who}: ${message.content.replace(/\s+/g, " ").slice(0, 280)}`);
+      lines.push(`${who}: ${message.content.replace(/\s+/g, " ").slice(0, 160)}`);
     }
   }
   return lines.join("\n") || "(sin historial reciente)";

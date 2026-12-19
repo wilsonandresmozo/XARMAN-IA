@@ -426,10 +426,10 @@ export default function SettingsModal({
                         setDraft({ ...draft, local_stt_model: e.target.value })
                       }
                     >
-                      <option value="tiny">tiny (rápido)</option>
-                      <option value="base">base</option>
-                      <option value="small">small (recomendado)</option>
-                      <option value="medium">medium (lento)</option>
+                      <option value="tiny">tiny (muy rápido, menos preciso)</option>
+                      <option value="base">base (recomendado: rápido)</option>
+                      <option value="small">small (más preciso, más lento)</option>
+                      <option value="medium">medium (muy preciso, lento)</option>
                     </select>
                   </label>
                 </div>

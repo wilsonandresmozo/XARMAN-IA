@@ -85,7 +85,7 @@ export function defaultSettings(): AppSettings {
     followup_seconds: 25,
     wake_word: "Xarman",
     gate_model: "",
-    local_stt_model: "small",
+    local_stt_model: "base",
   };
 }
 
@@ -129,7 +129,7 @@ export function normalizeSettings(input: Partial<AppSettings> | null | undefined
     followup_seconds: followupSeconds,
     wake_word: (String(src.wake_word ?? base.wake_word).trim() || "Xarman").slice(0, 30),
     gate_model: String(src.gate_model ?? base.gate_model).trim().slice(0, 80),
-    local_stt_model: (String(src.local_stt_model ?? base.local_stt_model).trim().toLowerCase() || "small").slice(0, 30),
+    local_stt_model: (String(src.local_stt_model ?? base.local_stt_model).trim().toLowerCase() || "base").slice(0, 30),
   };
 }
 
@@ -149,10 +149,10 @@ export function providerPresets(): ProviderPreset[] {
       id: "opencode_go",
       label: "OpenCode Go",
       base_url: "https://opencode.ai/inference/go/v1",
-      default_model: "deepseek-v4.1-flash",
+      default_model: "deepseek-v4.1-flash-fast",
       suggested_models: [
-        "deepseek-v4.1-flash",
         "deepseek-v4.1-flash-fast",
+        "deepseek-v4.1-flash",
         "deepseek-v4-pro",
         "kimi-k3",
         "claude-haiku-5-5",
