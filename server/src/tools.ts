@@ -1,4 +1,4 @@
-﻿import { spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -18,21 +18,21 @@ export function toolSpecs(): ToolSpec[] {
     {
       name: "get_system_info",
       description:
-        "Obtiene informaciÃ³n real del equipo: sistema operativo, CPU, memoria RAM, discos, tiempo encendido y hora local. Ãšsala cuando el usuario pregunte por el estado o las caracterÃ­sticas de su PC.",
+        "Obtiene información real del equipo: sistema operativo, CPU, memoria RAM, discos, tiempo encendido y hora local. Úsala cuando el usuario pregunte por el estado o las características de su PC.",
       parameters: { type: "OBJECT", properties: {}, required: [] },
       risk: "safe",
     },
     {
       name: "open_application",
       description:
-        "Abre una aplicaciÃ³n o programa instalado en Windows (por ejemplo 'notepad', 'calc', 'chrome', 'explorer', 'code'). No inventes que la abriste: llama esta herramienta.",
+        "Abre una aplicación o programa instalado en Windows (por ejemplo 'notepad', 'calc', 'chrome', 'explorer', 'code'). No inventes que la abriste: llama esta herramienta.",
       parameters: {
         type: "OBJECT",
         properties: {
           name: {
             type: "STRING",
             description:
-              "Nombre o comando de la aplicaciÃ³n a abrir (ej. 'notepad', 'chrome', 'explorer').",
+              "Nombre o comando de la aplicación a abrir (ej. 'notepad', 'chrome', 'explorer').",
           },
         },
         required: ["name"],
@@ -61,7 +61,7 @@ export function toolSpecs(): ToolSpec[] {
           path: {
             type: "STRING",
             description:
-              "Ruta a listar. VacÃ­o o '~' para la carpeta del usuario (ej. 'Desktop', 'Documents', 'Downloads').",
+              "Ruta a listar. Vacío o '~' para la carpeta del usuario (ej. 'Desktop', 'Documents', 'Downloads').",
           },
         },
         required: [],
@@ -71,7 +71,7 @@ export function toolSpecs(): ToolSpec[] {
     {
       name: "read_text_file",
       description:
-        "Lee el contenido de un archivo de texto dentro de la carpeta del usuario (mÃ¡x. 24.000 caracteres).",
+        "Lee el contenido de un archivo de texto dentro de la carpeta del usuario (máx. 24.000 caracteres).",
       parameters: {
         type: "OBJECT",
         properties: {
@@ -84,7 +84,7 @@ export function toolSpecs(): ToolSpec[] {
     {
       name: "search_files",
       description:
-        "Busca archivos por nombre (coincidencia parcial) dentro de la carpeta del usuario, de forma recursiva y con lÃ­mite de resultados.",
+        "Busca archivos por nombre (coincidencia parcial) dentro de la carpeta del usuario, de forma recursiva y con límite de resultados.",
       parameters: {
         type: "OBJECT",
         properties: {
@@ -92,10 +92,10 @@ export function toolSpecs(): ToolSpec[] {
             type: "STRING",
             description: "Texto a buscar en el nombre del archivo (ej. 'informe', '.pdf').",
           },
-          path: { type: "STRING", description: "Carpeta donde iniciar la bÃºsqueda. Por defecto '~'." },
+          path: { type: "STRING", description: "Carpeta donde iniciar la búsqueda. Por defecto '~'." },
           max_results: {
             type: "INTEGER",
-            description: "MÃ¡ximo de resultados (1-50, por defecto 20).",
+            description: "Máximo de resultados (1-50, por defecto 20).",
           },
         },
         required: ["query"],
@@ -119,7 +119,7 @@ export function toolSpecs(): ToolSpec[] {
     {
       name: "run_powershell",
       description:
-        "Ejecuta un comando de PowerShell en el equipo y devuelve su salida. Ãšsala para tareas de terminal, procesos, instalaciones o comandos del sistema. Requiere confirmaciÃ³n del usuario.",
+        "Ejecuta un comando de PowerShell en el equipo y devuelve su salida. Úsala para tareas de terminal, procesos, instalaciones o comandos del sistema. Requiere confirmación del usuario.",
       parameters: {
         type: "OBJECT",
         properties: {
@@ -130,7 +130,7 @@ export function toolSpecs(): ToolSpec[] {
           },
           timeout_secs: {
             type: "INTEGER",
-            description: "Tiempo mÃ¡ximo en segundos (1-120, por defecto 30).",
+            description: "Tiempo máximo en segundos (1-120, por defecto 30).",
           },
         },
         required: ["command"],
@@ -140,7 +140,7 @@ export function toolSpecs(): ToolSpec[] {
     {
       name: "take_screenshot",
       description:
-        "Toma una captura de la pantalla principal y la guarda en ImÃ¡genes/Xarman. Devuelve la ruta del archivo.",
+        "Toma una captura de la pantalla principal y la guarda en Imágenes/Xarman. Devuelve la ruta del archivo.",
       parameters: { type: "OBJECT", properties: {}, required: [] },
       risk: "safe",
     },
@@ -168,13 +168,13 @@ export function toolSpecs(): ToolSpec[] {
     {
       name: "delegate_to_opencode",
       description:
-        "Delega una tarea compleja de varios pasos (por ejemplo programar una app, refactorizar un proyecto, investigar y editar archivos) al agente OpenCode instalado en el equipo. Ãšsala solo cuando la tarea supere lo que puedes hacer con las herramientas locales.",
+        "Delega una tarea compleja de varios pasos (por ejemplo programar una app, refactorizar un proyecto, investigar y editar archivos) al agente OpenCode instalado en el equipo. Úsala solo cuando la tarea supere lo que puedes hacer con las herramientas locales.",
       parameters: {
         type: "OBJECT",
         properties: {
           goal: {
             type: "STRING",
-            description: "DescripciÃ³n completa y autocontenida de la tarea para el agente OpenCode.",
+            description: "Descripción completa y autocontenida de la tarea para el agente OpenCode.",
           },
         },
         required: ["goal"],
@@ -188,7 +188,7 @@ export function specFor(name: string): ToolSpec | undefined {
   return toolSpecs().find((s) => s.name === name);
 }
 
-/** Convierte los tipos de JSON Schema a minÃºsculas (OpenAI/OpenCode exigen "object", "string", â€¦). */
+/** Convierte los tipos de JSON Schema a minúsculas (OpenAI/OpenCode exigen "object", "string", …). */
 function normalizeSchema(node: unknown): unknown {
   if (Array.isArray(node)) return node.map(normalizeSchema);
   if (node && typeof node === "object") {
@@ -238,7 +238,7 @@ function argInt(
 
 function truncate(s: string, max: number): string {
   if (s.length <= max) return s;
-  return s.slice(0, max) + "\nâ€¦[salida truncada]";
+  return s.slice(0, max) + "\n…[salida truncada]";
 }
 
 function humanBytes(bytes: number): string {
@@ -266,7 +266,7 @@ function isInside(home: string, target: string): boolean {
   return t === h || t.startsWith(h + "\\") || t.startsWith(h + "/");
 }
 
-/** Resuelve una ruta existente y garantiza que estÃ© dentro de la carpeta del usuario. */
+/** Resuelve una ruta existente y garantiza que esté dentro de la carpeta del usuario. */
 function resolveInHome(input: string): string {
   const home = fs.realpathSync(os.homedir());
   const candidate = expandHome(input);
@@ -282,7 +282,7 @@ function resolveInHome(input: string): string {
   return real;
 }
 
-/** Resuelve una ruta que puede no existir todavÃ­a (para escritura), validando el ancestro existente. */
+/** Resuelve una ruta que puede no existir todavía (para escritura), validando el ancestro existente. */
 function resolveInHomeForWrite(input: string): string {
   if (!input.trim()) throw new Error("Falta la ruta del archivo.");
   const home = fs.realpathSync(os.homedir());
@@ -292,7 +292,7 @@ function resolveInHomeForWrite(input: string): string {
   const pending: string[] = [];
   while (!fs.existsSync(existing)) {
     const parent = path.dirname(existing);
-    if (parent === existing) throw new Error("Ruta invÃ¡lida.");
+    if (parent === existing) throw new Error("Ruta inválida.");
     pending.unshift(path.basename(existing));
     existing = parent;
   }
@@ -406,7 +406,7 @@ function launchDetachedWindows(args: string[]): void {
 }
 
 // ---------------------------------------------------------------------------
-// EjecuciÃ³n de herramientas
+// Ejecución de herramientas
 // ---------------------------------------------------------------------------
 
 export async function executeTool(
@@ -484,10 +484,10 @@ function toolSystemInfo(): string {
 
 function toolOpenApplication(args: Record<string, unknown>): string {
   const name = argStr(args, "name");
-  if (!name) throw new Error("Falta el parÃ¡metro 'name'.");
-  if (/[&|;<>^%"'\r\n]/.test(name)) throw new Error("Nombre de aplicaciÃ³n no permitido.");
+  if (!name) throw new Error("Falta el parámetro 'name'.");
+  if (/[&|;<>^%"'\r\n]/.test(name)) throw new Error("Nombre de aplicación no permitido.");
   launchDetachedWindows([name]);
-  return `AplicaciÃ³n lanzada: ${name}`;
+  return `Aplicación lanzada: ${name}`;
 }
 
 function toolOpenUrl(args: Record<string, unknown>): string {
@@ -495,7 +495,7 @@ function toolOpenUrl(args: Record<string, unknown>): string {
   if (!/^https?:\/\//i.test(url)) {
     throw new Error("Solo se permiten URLs que empiecen por http:// o https://.");
   }
-  if (/[\s"'\x00-\x1f]/.test(url)) throw new Error("URL invÃ¡lida.");
+  if (/[\s"'\x00-\x1f]/.test(url)) throw new Error("URL inválida.");
   launchDetachedWindows([url]);
   return `URL abierta en el navegador: ${url}`;
 }
@@ -532,7 +532,7 @@ function toolListDirectory(args: Record<string, unknown>): string {
   for (const e of entries.slice(0, 250)) {
     lines.push(e.isDir ? `[DIR]  ${e.name}/` : `[FILE] ${e.name}  (${humanBytes(e.size)})`);
   }
-  if (total > 250) lines.push(`â€¦ y ${total - 250} elementos mÃ¡s.`);
+  if (total > 250) lines.push(`… y ${total - 250} elementos más.`);
   return lines.join("\n");
 }
 
@@ -540,16 +540,16 @@ function toolReadTextFile(args: Record<string, unknown>): string {
   const file = resolveInHome(argStr(args, "path"));
   const stat = fs.statSync(file);
   if (stat.isDirectory()) throw new Error("La ruta es una carpeta, no un archivo.");
-  if (stat.size > 512 * 1024) throw new Error("El archivo es demasiado grande (mÃ¡ximo 512 KB).");
+  if (stat.size > 512 * 1024) throw new Error("El archivo es demasiado grande (máximo 512 KB).");
   const text = fs.readFileSync(file, "utf8");
   return `Archivo: ${stripLongPrefix(file)}\n\n${truncate(text, 24_000)}`;
 }
 
 function toolSearchFiles(args: Record<string, unknown>): string {
   const query = argStr(args, "query").toLowerCase();
-  if (!query) throw new Error("Falta el parÃ¡metro 'query'.");
+  if (!query) throw new Error("Falta el parámetro 'query'.");
   const root = resolveInHome(argStr(args, "path"));
-  if (!fs.statSync(root).isDirectory()) throw new Error("La ruta de bÃºsqueda no es una carpeta.");
+  if (!fs.statSync(root).isDirectory()) throw new Error("La ruta de búsqueda no es una carpeta.");
   const maxResults = argInt(args, "max_results", 20, 1, 50);
 
   const skipDirs = new Set([
@@ -600,7 +600,7 @@ function toolSearchFiles(args: Record<string, unknown>): string {
 function toolWriteTextFile(args: Record<string, unknown>): string {
   const rawPath = argStr(args, "path");
   const content = typeof args.content === "string" ? args.content : "";
-  if (content.length > 400_000) throw new Error("El contenido es demasiado grande (mÃ¡ximo ~400 KB).");
+  if (content.length > 400_000) throw new Error("El contenido es demasiado grande (máximo ~400 KB).");
   const target = resolveInHomeForWrite(rawPath);
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, content, "utf8");
@@ -609,7 +609,7 @@ function toolWriteTextFile(args: Record<string, unknown>): string {
 
 async function toolRunPowershell(args: Record<string, unknown>): Promise<string> {
   const command = argStr(args, "command");
-  if (!command) throw new Error("Falta el parÃ¡metro 'command'.");
+  if (!command) throw new Error("Falta el parámetro 'command'.");
   const secs = argInt(args, "timeout_secs", 30, 1, 120);
   const cwdRaw = argStr(args, "cwd");
   const cwd = cwdRaw ? resolveInHome(cwdRaw) : os.homedir();
@@ -620,7 +620,7 @@ async function toolRunPowershell(args: Record<string, unknown>): Promise<string>
     { cwd, timeoutMs: secs * 1000 },
   );
   if (result.timedOut) {
-    throw new Error(`El comando excediÃ³ el tiempo lÃ­mite de ${secs}s y fue cancelado.`);
+    throw new Error(`El comando excedió el tiempo límite de ${secs}s y fue cancelado.`);
   }
   const { text, code } = combineOutput(result);
   return `[exit code: ${code ?? -1}]\n${truncate(text, 6000)}`;
@@ -647,7 +647,7 @@ async function toolTakeScreenshot(): Promise<string> {
     env: { ...process.env, XARMAN_SHOT_PATH: file },
     timeoutMs: 30_000,
   });
-  if (result.timedOut) throw new Error("La captura de pantalla tardÃ³ demasiado.");
+  if (result.timedOut) throw new Error("La captura de pantalla tardó demasiado.");
   if (result.code !== 0 || !fs.existsSync(file)) {
     throw new Error(`No se pudo tomar la captura: ${result.stderr.trim() || "error desconocido"}`);
   }
@@ -660,13 +660,13 @@ function toolRememberFact(store: Store, args: Record<string, unknown>): string {
   const value = argStr(args, "value");
   if (!key || !value) throw new Error("Faltan 'key' o 'value'.");
   const stored = store.rememberFact(category, key, value);
-  if (!stored) throw new Error("No se pudo guardar: memoria llena o datos invÃ¡lidos.");
+  if (!stored) throw new Error("No se pudo guardar: memoria llena o datos inválidos.");
   return `Recordado: [${category || "notes"}] ${key} = ${value}`;
 }
 
 async function toolDelegateToOpencode(store: Store, args: Record<string, unknown>): Promise<string> {
   const goal = argStr(args, "goal");
-  if (!goal) throw new Error("Falta el parÃ¡metro 'goal'.");
+  if (!goal) throw new Error("Falta el parámetro 'goal'.");
   const command = store.settings.opencode_command || "opencode";
   if (/[&|;<>^%"\r\n]/.test(command)) {
     throw new Error("El comando de OpenCode configurado contiene caracteres no permitidos.");
@@ -675,7 +675,7 @@ async function toolDelegateToOpencode(store: Store, args: Record<string, unknown
   const where = await runProcess("cmd", ["/C", "where", command], { timeoutMs: 8000 });
   if (where.code !== 0) {
     throw new Error(
-      `OpenCode CLI ('${command}') no estÃ¡ instalado o no estÃ¡ en el PATH. InstÃ¡lalo y vuelve a intentarlo.`,
+      `OpenCode CLI ('${command}') no está instalado o no está en el PATH. Instálalo y vuelve a intentarlo.`,
     );
   }
 
@@ -685,7 +685,7 @@ async function toolDelegateToOpencode(store: Store, args: Record<string, unknown
     timeoutMs: 240_000,
   });
   if (result.timedOut) {
-    throw new Error("OpenCode superÃ³ el tiempo lÃ­mite de 240s; la tarea fue cancelada.");
+    throw new Error("OpenCode superó el tiempo límite de 240s; la tarea fue cancelada.");
   }
   const { text, code } = combineOutput(result);
   return `[OpenCode exit code: ${code ?? -1}]\n${truncate(text, 8000)}`;
