@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type MouseEvent,
+} from "react";
 import HudCanvas from "./components/HudCanvas";
 import { api } from "./lib/api";
 import type { ActivityState } from "./lib/types";
@@ -32,6 +38,18 @@ const LABELS: Record<ActivityState, string> = {
   error: "ERROR",
 };
 
+/** Color de acento (RGB) de la esfera según el estado, para el aro 3D y los textos. */
+const ACCENTS: Record<ActivityState, string> = {
+  idle: "0, 212, 255",
+  listening: "45, 255, 176",
+  thinking: "138, 120, 255",
+  acting: "255, 154, 46",
+  speaking: "0, 212, 255",
+  error: "255, 68, 102",
+};
+
+const PAUSED_ACCENT = "140, 168, 196";
+
 function readInitial(): LiveState {
   try {
     const raw = localStorage.getItem("xarman.liveState");
@@ -44,10 +62,9 @@ function readInitial(): LiveState {
 }
 
 /**
- * Ventanita mini siempre encima: refleja el estado en vivo de la ventana
- * principal (HUD animado + estado de escucha + micrófono activo).
- * Mantiene una conexión SSE propia para que el servidor siga vivo y puedas
- * hacer clic en ella para reabrir la ventana principal si se cerró.
+ * Orbe mini siempre encima (ventana circular sin marco): refleja el estado en
+ * vivo de la ventana principal y mantiene su propia conexión SSE para que el
+ * servidor siga vivo y puedas hacer clic en él para reabrir la principal.
  */
 export default function MiniApp() {
   const [live, setLive] = useState<LiveState>(readInitial);
@@ -154,8 +171,15 @@ export default function MiniApp() {
                     ? "Hablando…"
                     : "Revisa la consola";
 
-  const micOn =
-    live.handsFree && !paused && mainConnected && activity !== "speaking";
+  const micOn = live.handsFree && !paused && mainConnected && activity !== "speaking";
+
+  const accentKey: ActivityState | "paused" = paused
+    ? "paused"
+    : live.pendingConfirm || live.awaitingCommand
+      ? "listening"
+      : activity;
+  const accent = accentKey === "paused" ? PAUSED_ACCENT : (ACCENTS[accentKey] ?? ACCENTS.idle);
+  const orbState = paused ? "idle" : activity;
 
   function handleOpenMain() {
     void api.showMainWindow().catch(() => {
@@ -167,21 +191,40 @@ export default function MiniApp() {
     });
   }
 
+  function handleCloseMini(event: MouseEvent) {
+    event.stopPropagation();
+    void api.closeMiniHud().catch(() => {
+      /* la ventana ya se cerró o el servidor no responde */
+    });
+  }
+
   return (
     <div
-      className="mini-shell"
+      className={`mini-shell${paused ? " paused" : ""}`}
       onClick={handleOpenMain}
       title="Abrir la ventana principal de XARMAN"
+      style={{ "--acc": accent } as CSSProperties}
     >
-      <HudCanvas state={paused ? "idle" : activity} />
+      <HudCanvas state={orbState} showReadout={false} />
+      <div className="mini-sphere" />
+      <div className="mini-bezel" />
       <div className="mini-overlay">
         <div className="mini-name">XARMAN</div>
-        <div className={`mini-state state-${paused ? "idle" : activity}`}>{stateLabel}</div>
+        <div className={`mini-state state-${orbState}`}>{stateLabel}</div>
         <div className="mini-hint">{hint}</div>
         <div className={`mini-mic ${micOn ? "on" : "off"}`}>
           <span className="mini-mic-dot" /> {micOn ? "MIC ACTIVO" : "MIC EN PAUSA"}
         </div>
       </div>
+      <button
+        type="button"
+        className="mini-close"
+        aria-label="Cerrar el orbe mini de XARMAN"
+        title="Cerrar mini HUD"
+        onClick={handleCloseMini}
+      >
+        ×
+      </button>
     </div>
   );
 }

@@ -110,6 +110,8 @@ export const api = {
     request<{ ok: true }>("/api/windows/mini", { method: "POST" }),
   showMainWindow: () =>
     request<{ ok: true }>("/api/windows/show-main", { method: "POST" }),
+  closeMiniHud: () =>
+    request<{ ok: true }>("/api/windows/close-mini", { method: "POST" }),
   getLiveStatus: () =>
     request<{ mainConnected: boolean }>("/api/live-status"),
 };

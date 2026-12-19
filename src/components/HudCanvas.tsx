@@ -26,9 +26,11 @@ interface Star {
 
 interface Props {
   state: ActivityState;
+  /** Muestra las lecturas técnicas de la esquina inferior (se oculta en la mini HUD). */
+  showReadout?: boolean;
 }
 
-export default function HudCanvas({ state }: Props) {
+export default function HudCanvas({ state, showReadout = true }: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const stateRef = useRef<ActivityState>(state);
 
@@ -344,30 +346,32 @@ export default function HudCanvas({ state }: Props) {
       ctx.restore();
 
       // Lecturas técnicas decorativas
-      ctx.save();
-      ctx.font = `${Math.max(9, 10 * s)}px Consolas, "Courier New", monospace`;
-      ctx.fillStyle = rgba(primary, 0.4);
-      ctx.textAlign = "left";
-      const statusLine =
-        activeState === "thinking"
-          ? "PROCESANDO..."
-          : activeState === "acting"
-            ? "EJECUTANDO HERRAMIENTA..."
-            : activeState === "speaking"
-              ? "SINTETIZANDO VOZ..."
-              : activeState === "listening"
-                ? "ESCUCHANDO..."
-                : activeState === "error"
-                  ? "ERROR DE SEÑAL"
-                  : "EN ESPERA";
-      ctx.fillText(`XARMAN CORE // ${statusLine}`, 22, height - 22);
-      ctx.textAlign = "right";
-      ctx.fillText(
-        `T+${t.toFixed(1).padStart(7, "0")}s  //  SECURE-IPC`,
-        width - 22,
-        height - 22,
-      );
-      ctx.restore();
+      if (showReadout) {
+        ctx.save();
+        ctx.font = `${Math.max(9, 10 * s)}px Consolas, "Courier New", monospace`;
+        ctx.fillStyle = rgba(primary, 0.4);
+        ctx.textAlign = "left";
+        const statusLine =
+          activeState === "thinking"
+            ? "PROCESANDO..."
+            : activeState === "acting"
+              ? "EJECUTANDO HERRAMIENTA..."
+              : activeState === "speaking"
+                ? "SINTETIZANDO VOZ..."
+                : activeState === "listening"
+                  ? "ESCUCHANDO..."
+                  : activeState === "error"
+                    ? "ERROR DE SEÑAL"
+                    : "EN ESPERA";
+        ctx.fillText(`XARMAN CORE // ${statusLine}`, 22, height - 22);
+        ctx.textAlign = "right";
+        ctx.fillText(
+          `T+${t.toFixed(1).padStart(7, "0")}s  //  SECURE-IPC`,
+          width - 22,
+          height - 22,
+        );
+        ctx.restore();
+      }
 
       raf = requestAnimationFrame(draw);
     };

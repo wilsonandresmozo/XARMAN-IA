@@ -191,6 +191,9 @@ function openAppWindow(): void {
 
 const TITLE_MAIN = "XARMAN — Asistente Personal";
 const TITLE_MINI = "XARMAN MINI";
+/** Diámetro (px físicos) y margen del orbe mini circular. */
+const MINI_SIZE = 264;
+const MINI_MARGIN = 14;
 
 const WINDOW_HELPERS = `
 Add-Type @"
@@ -215,6 +218,10 @@ public class XarmanWin {
   [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
   [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
   [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+  [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+  [DllImport("user32.dll")] public static extern int SetWindowRgn(IntPtr hWnd, IntPtr hRgn, bool bRedraw);
+  [DllImport("gdi32.dll")] public static extern IntPtr CreateEllipticRgn(int x1, int y1, int x2, int y2);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
   public static IntPtr Find(string title) {
     IntPtr found = IntPtr.Zero;
     EnumWindows((h, l) => {
@@ -258,6 +265,25 @@ public class XarmanWin {
     }
     return GetForegroundWindow() == h;
   }
+  public static void Decorate(IntPtr h, int w, int ht) {
+    // Quitamos el marco nativo (título, bordes, botones) para que el HUD llene
+    // toda la ventana y luego la recortamos en círculo.
+    int style = GetWindowLong(h, -16);
+    if (style != 0) {
+      int borderless = style & ~(0x00C00000 | 0x00040000 | 0x00020000 | 0x00010000 | 0x00080000);
+      if (borderless != style) {
+        SetWindowLong(h, -16, borderless);
+        SetWindowPos(h, IntPtr.Zero, 0, 0, 0, 0, 0x0037);
+      }
+    }
+    IntPtr rgn = CreateEllipticRgn(0, 0, w + 1, ht + 1);
+    if (rgn != IntPtr.Zero) {
+      SetWindowRgn(h, rgn, true);
+    }
+  }
+  public static void Close(IntPtr h) {
+    PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero);
+  }
 }
 "@
 `;
@@ -280,10 +306,10 @@ Add-Type -AssemblyName System.Windows.Forms
 ${WINDOW_HELPERS}
 [void][XarmanWin]::SetProcessDPIAware()
 $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-$w = 232
-$ht = 252
-$x = $wa.Right - $w - 12
-$y = $wa.Bottom - $ht - 12
+$w = ${MINI_SIZE}
+$ht = ${MINI_SIZE}
+$x = $wa.Right - $w - ${MINI_MARGIN}
+$y = $wa.Bottom - $ht - ${MINI_MARGIN}
 $h = [IntPtr]::Zero
 for ($i = 0; $i -lt 35; $i++) {
   $h = [XarmanWin]::Find('${TITLE_MINI}')
@@ -292,9 +318,15 @@ for ($i = 0; $i -lt 35; $i++) {
 }
 if ($h -ne [IntPtr]::Zero) {
   # Reaplicamos durante ~12 s para que Chromium no nos quite el "siempre encima" al iniciar.
+  $decorated = $false
   for ($j = 0; $j -lt 14; $j++) {
     $cur = [XarmanWin]::Find('${TITLE_MINI}')
     if ($cur -ne [IntPtr]::Zero) {
+      if (-not $decorated) {
+        # Ventana sin marco + recorte circular (orbe 3D).
+        [XarmanWin]::Decorate($cur, $w, $ht)
+        $decorated = $true
+      }
       $pinRes = [XarmanWin]::Pin($cur, $x, $y, $w, $ht)
       if ($pinRes -eq 2) {
         # Devolvemos el foco a la ventana principal si existía.
@@ -308,6 +340,13 @@ if ($h -ne [IntPtr]::Zero) {
 } else {
   [Console]::Out.Write('NO_WINDOW')
 }
+`;
+
+const CLOSE_MINI_SCRIPT = `
+$ErrorActionPreference='SilentlyContinue'
+${WINDOW_HELPERS}
+$h = [XarmanWin]::Find('${TITLE_MINI}')
+if ($h -ne [IntPtr]::Zero) { [XarmanWin]::Close($h) }
 `;
 
 const EXISTING_MINI_SCRIPT = `
@@ -338,6 +377,19 @@ function pinMiniWindow(): void {
   }
 }
 
+/** Cierra la ventanita/orbe mini (botón × del propio orbe). */
+function closeMiniWindow(): void {
+  try {
+    const child = spawn("powershell", powershellEncodedArgs(CLOSE_MINI_SCRIPT), {
+      stdio: "ignore",
+      windowsHide: true,
+    });
+    child.unref();
+  } catch {
+    /* ignorar */
+  }
+}
+
 /** Abre (o reutiliza) la ventanita mini siempre encima y la ancla abajo a la derecha. */
 function openMiniWindow(): void {
   try {
@@ -355,15 +407,15 @@ function openMiniWindow(): void {
         return;
       }
       spawnEdgeApp(`http://${HOST}:${PORT}/?mini=1`);
-      setTimeout(pinMiniWindow, 4200);
+      setTimeout(pinMiniWindow, 400);
     });
     check.on("error", () => {
       spawnEdgeApp(`http://${HOST}:${PORT}/?mini=1`);
-      setTimeout(pinMiniWindow, 4200);
+      setTimeout(pinMiniWindow, 400);
     });
   } catch {
     spawnEdgeApp(`http://${HOST}:${PORT}/?mini=1`);
-    setTimeout(pinMiniWindow, 4200);
+    setTimeout(pinMiniWindow, 400);
   }
 }
 
@@ -646,6 +698,12 @@ async function handleApi(
 
   if (pathname === "/api/windows/show-main" && method === "POST") {
     focusMainWindow();
+    sendJson(res, 200, { ok: true });
+    return;
+  }
+
+  if (pathname === "/api/windows/close-mini" && method === "POST") {
+    closeMiniWindow();
     sendJson(res, 200, { ok: true });
     return;
   }
