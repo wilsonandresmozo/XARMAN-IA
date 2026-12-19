@@ -1,3 +1,8 @@
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { extractError, OPENAI_BASE_URL, providerFetch } from "./llm";
 import type { Store } from "./state";
 
@@ -6,14 +11,8 @@ export interface SpeechOut {
   mime: string;
 }
 
-function openaiKey(store: Store): string {
-  const key = store.secrets.get("openai_api_key");
-  if (!key) {
-    throw new Error(
-      "La voz usa la API de OpenAI. Guarda tu clave de OpenAI en Ajustes para activarla.",
-    );
-  }
-  return key;
+function openaiKey(store: Store): string | null {
+  return store.secrets.get("openai_api_key");
 }
 
 function filenameForMime(mime: string): string {
@@ -24,18 +23,33 @@ function filenameForMime(mime: string): string {
   return "audio.webm";
 }
 
-/** Transcribe audio (base64) a texto usando la API de transcripción de OpenAI. */
+/**
+ * Transcribe audio (base64) a texto.
+ * - Si hay clave de OpenAI: usa la API de transcripción de OpenAI.
+ * - Si no hay clave: usa Whisper local (faster-whisper) sobre audio WAV.
+ */
 export async function transcribeAudio(
   store: Store,
   audioBase64: string,
   mime: string,
 ): Promise<string> {
-  const apiKey = openaiKey(store);
-
   const raw = (audioBase64.includes(",") ? audioBase64.split(",").pop() : audioBase64)?.trim() ?? "";
   if (!raw) throw new Error("No se recibió audio para transcribir.");
   if (raw.length > 30_000_000) throw new Error("El audio es demasiado largo.");
 
+  const apiKey = openaiKey(store);
+  if (apiKey) {
+    return transcribeWithOpenAI(store, apiKey, raw, mime);
+  }
+  return transcribeLocal(raw);
+}
+
+async function transcribeWithOpenAI(
+  store: Store,
+  apiKey: string,
+  raw: string,
+  mime: string,
+): Promise<string> {
   let bytes: Buffer;
   try {
     bytes = Buffer.from(raw, "base64");
@@ -83,9 +97,99 @@ export async function transcribeAudio(
   return transcript;
 }
 
+function voiceVenvPython(): string {
+  const appData = process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
+  return path.join(appData, "Xarman", "voice-venv", "Scripts", "python.exe");
+}
+
+function localScriptPath(): string {
+  return path.resolve(__dirname, "..", "scripts", "stt_local.py");
+}
+
+/** Dictado local sin claves usando faster-whisper (requiere audio WAV del frontend). */
+async function transcribeLocal(raw: string): Promise<string> {
+  let bytes: Buffer;
+  try {
+    bytes = Buffer.from(raw, "base64");
+  } catch {
+    throw new Error("El audio recibido no tiene un formato válido.");
+  }
+  if (bytes.length === 0) throw new Error("El audio recibido está vacío.");
+
+  const python = voiceVenvPython();
+  const script = localScriptPath();
+  if (!fs.existsSync(python)) {
+    throw new Error(
+      "El dictado local (Whisper) no está instalado. Ejecuta Instalar.bat o scripts\\instalar-voz-local.ps1, o agrega una clave de OpenAI.",
+    );
+  }
+  if (!fs.existsSync(script)) {
+    throw new Error("No se encontró el script de dictado local (scripts\\stt_local.py).");
+  }
+
+  const wavPath = path.join(os.tmpdir(), `xarman-stt-${randomUUID()}.wav`);
+  fs.writeFileSync(wavPath, bytes);
+  try {
+    return await new Promise<string>((resolve, reject) => {
+      const child = spawn(python, [script, wavPath, "es"], {
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let stdout = "";
+      let stderr = "";
+      let settled = false;
+      const finish = (fn: () => void) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        fn();
+      };
+      const timer = setTimeout(() => {
+        try {
+          child.kill();
+        } catch {
+          /* ignorar */
+        }
+        finish(() =>
+          reject(new Error("El dictado local tardó demasiado (tiempo de espera agotado).")),
+        );
+      }, 120_000);
+
+      child.stdout.on("data", (chunk: Buffer) => {
+        if (stdout.length < 200_000) stdout += chunk.toString("utf8");
+      });
+      child.stderr.on("data", (chunk: Buffer) => {
+        if (stderr.length < 20_000) stderr += chunk.toString("utf8");
+      });
+      child.on("error", (error) => {
+        finish(() => reject(new Error(`No se pudo iniciar el dictado local: ${error.message}`)));
+      });
+      child.on("close", (code) => {
+        if (code === 0) {
+          finish(() => resolve(stdout.trim()));
+        } else {
+          const detail = stderr.trim().slice(-300) || `código ${code ?? -1}`;
+          finish(() => reject(new Error(`Error del dictado local: ${detail}`)));
+        }
+      });
+    });
+  } finally {
+    try {
+      fs.unlinkSync(wavPath);
+    } catch {
+      /* ignorar */
+    }
+  }
+}
+
 /** Genera voz (mp3 en base64) a partir de texto usando la API de voz de OpenAI. */
 export async function synthesizeSpeech(store: Store, text: string): Promise<SpeechOut> {
   const apiKey = openaiKey(store);
+  if (!apiKey) {
+    throw new Error(
+      "La voz de OpenAI no está configurada. XARMAN usará la voz local del sistema.",
+    );
+  }
   const input = text.trim().slice(0, 4000);
   if (!input) throw new Error("No hay texto para sintetizar.");
 

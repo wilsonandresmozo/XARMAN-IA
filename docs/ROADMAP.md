@@ -17,8 +17,9 @@ Estado actual: **v0.1.0 (MVP funcional)** — agente con herramientas reales, vo
 
 ## Fase 2 — Voz tipo Jarvis
 
-- [ ] Palabra de activación **"Hey Xarman"** (openWakeWord/Porcupine) con modo manos libres.
-- [ ] Detección de actividad de voz (VAD) para hablar sin pulsar botones.
+- [x] Modo **manos libres** con detección de actividad de voz (VAD) en el navegador (el micrófono queda abierto y envía la orden al terminar de hablar).
+- [x] Dictado local sin claves con Whisper (faster-whisper) y voz local de Edge/Windows.
+- [ ] Palabra de activación **"Hey Xarman"** (openWakeWord/Porcupine) para no enviar ruido ambiental.
 - [ ] *Barge-in*: interrumpir la voz de Xarman hablando o con tecla de escape.
 - [ ] Voz en tiempo real (OpenAI Realtime o Gemini Live) manteniendo el mismo bucle de herramientas.
 - [ ] Atajos globales (funcionen aunque la ventana no tenga foco).

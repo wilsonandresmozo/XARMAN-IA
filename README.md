@@ -11,7 +11,7 @@ XARMAN es una aplicación de escritorio para Windows que conversa contigo por te
 ## Características
 
 - **HUD estilo Jarvis**: núcleo animado en canvas que reacciona al estado del asistente (en espera, escuchando, procesando, ejecutando, hablando) + consola de chat con actividad de herramientas en tiempo real.
-- **Voz bidireccional sin claves obligatorias**: dictado push-to-talk (mantén pulsado el micrófono o `Ctrl+Espacio`) y respuestas habladas. Con clave de OpenAI usa su STT/TTS premium; sin ella funciona con la voz local de Edge/Windows (Web Speech API).
+- **Voz bidireccional sin claves obligatorias**: dictado **push-to-talk** (mantén pulsado el micrófono o `Ctrl+Espacio`) y modo **manos libres** con detección de voz (VAD): el micrófono queda abierto y XARMAN envía tu orden cuando terminas de hablar. Con clave de OpenAI usa su STT/TTS premium; sin ella dicta con **Whisper local** (faster-whisper) y habla con la voz local de Edge/Windows.
 - **Agente autónomo real**: bucle de *tool calling* (`planificar → ejecutar → observar → responder`) con modelo configurable, límite de pasos y manejo de errores.
 - **Multi-proveedor compatible OpenAI**: OpenAI, OpenCode Go (suscripción mensual), OpenCode Zen (modelos gratuitos y de pago) o cualquier endpoint propio (Ollama, LM Studio, OpenRouter…).
 - **Híbrido con OpenCode**: herramienta `delegate_to_opencode` para delegar tareas largas de programación/edición al CLI de OpenCode si está instalado.
@@ -99,7 +99,7 @@ flowchart LR
 | Backend local | Node.js 20+, HTTP nativo, SSE, `fetch` |
 | Ventana de escritorio | Microsoft Edge en modo app (`--app`), sin barra de direcciones |
 | Secretos | Windows DPAPI (`System.Security.Cryptography.ProtectedData`, CurrentUser) |
-| Voz | OpenAI Audio API (`gpt-4o-mini-transcribe` + `gpt-4o-mini-tts`) |
+| Voz | OpenAI Audio (opcional) · Whisper local con faster-whisper (Python) · TTS local de Edge/Windows |
 | Modelos de chat | OpenAI, OpenCode Zen o endpoint compatible OpenAI |
 | Pruebas | Prueba E2E con LLM simulado + verificación de herramientas |
 
@@ -107,16 +107,16 @@ flowchart LR
 
 ## Inicio rápido (Windows)
 
-**Requisitos:** Windows 10/11, [Node.js 20+](https://nodejs.org), Microsoft Edge y una API key de **OpenCode Go** o **OpenCode Zen** para el chat (una clave de OpenAI es opcional y solo mejora la voz).
+**Requisitos:** Windows 10/11, [Node.js 20+](https://nodejs.org), Microsoft Edge, Python 3.10+ (para el dictado local con Whisper; `Instalar.bat` lo detecta e instala) y una API key de **OpenCode Go** o **OpenCode Zen** para el chat (una clave de OpenAI es opcional y solo mejora la voz).
 
 1. Clona o descarga este repositorio.
-2. Haz doble clic en **`Instalar.bat`**. Esto instala dependencias, compila la interfaz y el servidor, y crea el acceso directo **XARMAN** en tu escritorio.
+2. Haz doble clic en **`Instalar.bat`**. Esto instala dependencias, compila la interfaz y el servidor, instala el dictado local (Whisper) si detecta Python, y crea el acceso directo **XARMAN** en tu escritorio.
 3. Haz doble clic en el icono **XARMAN** del escritorio.
 4. En **Ajustes**, pega tu API key y pulsa **Guardar** (se cifra con DPAPI).
 5. Escribe una orden o **mantén pulsado el micrófono** (`Ctrl+Espacio` también alterna el dictado) y habla.
 
 > La primera vez que uses el micrófono, Edge/Windows pedirá permiso; acéptalo una sola vez.
-> El chat usa el proveedor que elijas (OpenCode Go, OpenCode Zen, OpenAI o custom). La **voz** usa OpenAI si tienes clave; si no, XARMAN dicta y habla con la voz local de Edge/Windows (Web Speech API, sin clave adicional).
+> El chat usa el proveedor que elijas (OpenCode Go, OpenCode Zen, OpenAI o custom). La **voz** usa OpenAI si tienes clave; si no, XARMAN dicta con **Whisper local** (faster-whisper, sin clave adicional) y habla con la voz local de Edge/Windows. El modo **manos libres** (botón de antena junto al micrófono) mantiene el micrófono abierto y detecta cuándo hablas; desactívalo si prefieres solo push-to-talk.
 
 ### Ejecución manual (desarrollo)
 

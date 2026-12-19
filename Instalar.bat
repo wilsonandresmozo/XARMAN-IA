@@ -23,7 +23,7 @@ if %NODE_MAJOR% LSS 20 (
   exit /b 1
 )
 
-echo [1/3] Instalando dependencias...
+echo [1/4] Instalando dependencias...
 call npm install --no-fund --no-audit
 if errorlevel 1 (
   echo [ERROR] Fallo npm install.
@@ -31,7 +31,7 @@ if errorlevel 1 (
   exit /b 1
 )
 
-echo [2/3] Compilando interfaz y servidor...
+echo [2/4] Compilando interfaz y servidor...
 call npm run build
 if errorlevel 1 (
   echo [ERROR] Fallo la compilacion.
@@ -39,13 +39,16 @@ if errorlevel 1 (
   exit /b 1
 )
 
-echo [3/3] Creando acceso directo XARMAN en el escritorio...
+echo [3/4] Creando acceso directo XARMAN en el escritorio...
 powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\crear-acceso-directo.ps1"
 if errorlevel 1 (
   echo [AVISO] No se pudo crear el acceso directo automaticamente.
   pause
   exit /b 1
 )
+
+echo [4/4] Instalando dictado local (Whisper, sin claves)...
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\instalar-voz-local.ps1"
 
 echo.
 echo Listo. Haz doble clic en el icono XARMAN de tu escritorio.

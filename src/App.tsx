@@ -5,6 +5,7 @@ import {
   Loader2,
   Mic,
   Plus,
+  Radio,
   SendHorizontal,
   Settings,
   ShieldAlert,
@@ -25,13 +26,12 @@ import { api, connectEventStream, errorMessage } from "./lib/api";
 import {
   blobToBase64,
   cleanForSpeech,
-  getLocalRecognitionCtor,
   localTtsAvailable,
   playAudioBase64,
   speakLocal,
-  type LocalRecognition,
   type PlaybackHandle,
 } from "./lib/audio";
+import { VoiceCapture } from "./lib/voiceCapture";
 import type {
   ActivityState,
   ChatMessage,
@@ -113,6 +113,9 @@ export default function App() {
   const [autoSpeak, setAutoSpeak] = useState<boolean>(
     () => localStorage.getItem("xarman.autospeak") !== "0",
   );
+  const [handsFree, setHandsFree] = useState<boolean>(
+    () => localStorage.getItem("xarman.handsfree") !== "0",
+  );
   const [recording, setRecording] = useState(false);
   const [connected, setConnected] = useState(true);
   const [loading, setLoading] = useState(true);
@@ -120,13 +123,10 @@ export default function App() {
   const viewRef = useRef<SettingsView | null>(null);
   const busyRef = useRef(false);
   const autoSpeakRef = useRef(autoSpeak);
+  const handsFreeRef = useRef(handsFree);
   const audioRef = useRef<PlaybackHandle | null>(null);
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const recognitionRef = useRef<LocalRecognition | null>(null);
-  const localFinalRef = useRef("");
-  const wantRecordingRef = useRef(false);
-  const streamRef = useRef<MediaStream | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
+  const captureRef = useRef<VoiceCapture | null>(null);
+  const manualWantedRef = useRef(false);
   const toastTimer = useRef<number | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -140,6 +140,11 @@ export default function App() {
     autoSpeakRef.current = autoSpeak;
     localStorage.setItem("xarman.autospeak", autoSpeak ? "1" : "0");
   }, [autoSpeak]);
+
+  useEffect(() => {
+    handsFreeRef.current = handsFree;
+    localStorage.setItem("xarman.handsfree", handsFree ? "1" : "0");
+  }, [handsFree]);
 
   // Precarga las voces locales de Windows/Edge para el modo sin clave de OpenAI.
   useEffect(() => {
@@ -350,187 +355,144 @@ export default function App() {
   sendRef.current = handleSend;
 
   // -------------------------------------------------------------------------
-  // Dictado por voz (push-to-talk con el botón o Ctrl+Espacio)
+  // Voz: push-to-talk (botón o Ctrl+Espacio) + manos libres con VAD
   // -------------------------------------------------------------------------
-  const stopRecording = useCallback(() => {
-    wantRecordingRef.current = false;
-    const recognition = recognitionRef.current;
-    if (recognition) {
-      recognitionRef.current = null;
-      try {
-        recognition.stop();
-      } catch {
-        /* ignorar */
-      }
-    }
-    const recorder = recorderRef.current;
-    recorderRef.current = null;
-    if (recorder && recorder.state !== "inactive") {
-      try {
-        recorder.stop();
-      } catch {
-        /* ignorar */
-      }
-    }
+  const getCapture = useCallback(async (): Promise<VoiceCapture> => {
+    if (!captureRef.current) captureRef.current = new VoiceCapture();
+    await captureRef.current.ensureStarted();
+    return captureRef.current;
   }, []);
 
-  /** Dictado local con la Web Speech API de Edge (no requiere clave de OpenAI). */
-  const startLocalRecognition = useCallback(() => {
-    const Ctor = getLocalRecognitionCtor();
-    if (!Ctor) {
-      showToast(
-        "El dictado local no está disponible en este navegador. Escribe la orden o agrega una clave de OpenAI para voz.",
-      );
-      return false;
-    }
-    if (recognitionRef.current) return true;
-    wantRecordingRef.current = true;
-    stopAudio();
-    localFinalRef.current = "";
-
-    let recognition: LocalRecognition;
-    try {
-      recognition = new Ctor();
-    } catch {
-      showToast("No se pudo iniciar el reconocimiento de voz local.");
-      return false;
-    }
-
-    const browserLang = navigator.language || "es-CO";
-    recognition.lang = browserLang.toLowerCase().startsWith("es") ? browserLang : "es-CO";
-    recognition.continuous = true;
-    recognition.interimResults = true;
-    recognition.onresult = (event) => {
-      let finalText = "";
-      let interimText = "";
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const result = event.results[i];
-        const transcript = result[0]?.transcript ?? "";
-        if (result.isFinal) finalText += transcript;
-        else interimText += transcript;
-      }
-      if (finalText.trim()) {
-        localFinalRef.current =
-          (localFinalRef.current ? `${localFinalRef.current} ` : "") + finalText.trim();
-        setInput(localFinalRef.current);
-      } else if (interimText.trim()) {
-        setInput(interimText.trim());
-      }
-    };
-    recognition.onerror = (event) => {
-      const code = event?.error ?? "";
-      if (!code || code === "aborted" || code === "no-speech") return;
-      const message =
-        code === "not-allowed" || code === "service-not-allowed"
-          ? "Permiso de micrófono denegado para el dictado local."
-          : code === "network"
-            ? "El dictado local de Edge necesita conexión a internet."
-            : `Error de dictado local: ${code}`;
-      showToast(message);
-    };
-    recognition.onend = () => {
-      if (recognitionRef.current === recognition) recognitionRef.current = null;
-      wantRecordingRef.current = false;
-      setRecording(false);
-      const text = localFinalRef.current.trim();
-      localFinalRef.current = "";
-      if (!text) {
-        setActivity((p) => (p === "listening" ? "idle" : p));
-        return;
-      }
-      setInput("");
+  const transcribeAndSend = useCallback(
+    async (wav: Blob) => {
       setActivity("thinking");
-      if (!busyRef.current) sendRef.current(text);
-      else setActivity("idle");
-    };
+      try {
+        const base64 = await blobToBase64(wav);
+        const { text } = await api.transcribeAudio(base64, "audio/wav");
+        const clean = text.trim();
+        if (clean && !busyRef.current) {
+          setInput("");
+          sendRef.current(clean);
+        } else if (!busyRef.current) {
+          setActivity("idle");
+        }
+      } catch (error) {
+        showToast(errorMessage(error));
+        setActivity((p) => (p === "thinking" ? "idle" : p));
+      }
+    },
+    [showToast],
+  );
 
-    try {
-      recognition.start();
-    } catch {
-      showToast("No se pudo iniciar el micrófono para el dictado local.");
-      return false;
-    }
-    recognitionRef.current = recognition;
-    setRecording(true);
-    setActivity("listening");
-    return true;
-  }, [showToast, stopAudio]);
-
-  const startRecording = useCallback(async () => {
-    if (recorderRef.current || recognitionRef.current || busyRef.current) return;
-    // Sin clave de OpenAI: dictado local de Edge (Web Speech API).
-    if (!viewRef.current?.secrets.openai) {
-      startLocalRecognition();
-      return;
-    }
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-      showToast("Este entorno no permite grabar audio.");
-      return;
-    }
-    wantRecordingRef.current = true;
+  const startManualTalk = useCallback(async () => {
+    if (busyRef.current) return;
+    manualWantedRef.current = true;
     stopAudio();
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      if (!wantRecordingRef.current) {
-        stream.getTracks().forEach((t) => t.stop());
-        return;
-      }
-      streamRef.current = stream;
-      const candidates = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"];
-      const mimeType = candidates.find((m) => MediaRecorder.isTypeSupported(m));
-      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
-      chunksRef.current = [];
-      recorder.ondataavailable = (ev) => {
-        if (ev.data.size > 0) chunksRef.current.push(ev.data);
-      };
-      recorder.onstop = () => {
-        const mime = recorder.mimeType || mimeType || "audio/webm";
-        const blob = new Blob(chunksRef.current, { type: mime });
-        chunksRef.current = [];
-        stream.getTracks().forEach((t) => t.stop());
-        if (streamRef.current === stream) streamRef.current = null;
-        recorderRef.current = null;
-        setRecording(false);
-        if (blob.size < 1500) {
-          setActivity((p) => (p === "listening" ? "idle" : p));
-          return;
-        }
-        setActivity("thinking");
-        void (async () => {
-          try {
-            const base64 = await blobToBase64(blob);
-            const { text } = await api.transcribeAudio(base64, mime);
-            const clean = text.trim();
-            if (clean) sendRef.current(clean);
-            else setActivity("idle");
-          } catch (error) {
-            showToast(errorMessage(error));
-            setActivity("idle");
-          }
-        })();
-      };
-      recorder.start();
-      recorderRef.current = recorder;
+      const capture = await getCapture();
+      if (!manualWantedRef.current) return;
+      capture.stopVad();
+      capture.startManual();
       setRecording(true);
       setActivity("listening");
     } catch {
-      wantRecordingRef.current = false;
-      showToast("No se pudo acceder al micrófono. Revisa los permisos de micrófono en Windows/Edge.");
+      manualWantedRef.current = false;
+      showToast(
+        "No se pudo acceder al micrófono. Revisa los permisos de micrófono en Windows/Edge.",
+      );
       setActivity((p) => (p === "listening" ? "idle" : p));
     }
-  }, [showToast, startLocalRecognition, stopAudio]);
+  }, [getCapture, showToast, stopAudio]);
+
+  const stopManualTalk = useCallback(() => {
+    manualWantedRef.current = false;
+    const capture = captureRef.current;
+    if (!capture) return;
+    const wav = capture.stopManual();
+    setRecording(false);
+    if (!wav) {
+      setActivity((p) => (p === "listening" ? "idle" : p));
+      return;
+    }
+    void transcribeAndSend(wav);
+  }, [transcribeAndSend]);
 
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
       if (ev.ctrlKey && ev.code === "Space" && !settingsOpen && !permission) {
         ev.preventDefault();
-        if (recorderRef.current || recognitionRef.current) stopRecording();
-        else void startRecording();
+        if (recording) stopManualTalk();
+        else void startManualTalk();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [permission, settingsOpen, startRecording, stopRecording]);
+  }, [permission, recording, settingsOpen, startManualTalk, stopManualTalk]);
+
+  // Libera el micrófono cuando no se está usando.
+  useEffect(() => {
+    if (!handsFree && !recording && !manualWantedRef.current) {
+      const capture = captureRef.current;
+      captureRef.current = null;
+      if (capture) void capture.close();
+    }
+  }, [handsFree, recording]);
+
+  // Reanuda el AudioContext con el primer clic/tecla si el navegador lo suspendió.
+  useEffect(() => {
+    const resume = () => void captureRef.current?.resume();
+    window.addEventListener("pointerdown", resume);
+    window.addEventListener("keydown", resume);
+    return () => {
+      window.removeEventListener("pointerdown", resume);
+      window.removeEventListener("keydown", resume);
+    };
+  }, []);
+
+  // Manos libres: VAD activo solo cuando XARMAN está en espera (no mientras piensa/habla).
+  const canListenVad =
+    handsFree &&
+    !loading &&
+    !busy &&
+    !recording &&
+    !settingsOpen &&
+    !permission &&
+    activity !== "thinking" &&
+    activity !== "acting" &&
+    activity !== "speaking" &&
+    activity !== "error";
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!canListenVad) {
+      captureRef.current?.stopVad();
+      return;
+    }
+    (async () => {
+      try {
+        const capture = await getCapture();
+        if (cancelled) return;
+        capture.startVad({
+          onSpeechStart: () =>
+            setActivity((p) => (p === "idle" || p === "listening" ? "listening" : p)),
+          onSegment: (wav) => {
+            setActivity("thinking");
+            void transcribeAndSend(wav);
+          },
+        });
+      } catch {
+        if (cancelled) return;
+        setHandsFree(false);
+        showToast(
+          "No se pudo abrir el micrófono para manos libres. Revisa el permiso de micrófono en Edge/Windows.",
+        );
+      }
+    })();
+    return () => {
+      cancelled = true;
+      captureRef.current?.stopVad();
+    };
+  }, [canListenVad, getCapture, transcribeAndSend, showToast]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -539,12 +501,9 @@ export default function App() {
   useEffect(
     () => () => {
       audioRef.current?.stop();
-      streamRef.current?.getTracks().forEach((t) => t.stop());
-      try {
-        recognitionRef.current?.abort();
-      } catch {
-        /* ignorar */
-      }
+      const capture = captureRef.current;
+      captureRef.current = null;
+      if (capture) void capture.close();
     },
     [],
   );
@@ -584,6 +543,10 @@ export default function App() {
   }
 
   const hasActiveKey = view ? view.secrets[view.settings.provider] : true;
+  const hudHint =
+    activity === "idle" && handsFree
+      ? "Manos libres activado: habla cuando quieras, señor."
+      : STATE_HINT[activity];
 
   return (
     <div className="app-shell">
@@ -639,7 +602,7 @@ export default function App() {
             <div className="hud-kicker">NÚCLEO X-01</div>
             <div className="hud-name">XARMAN</div>
             <div className={`hud-state-label state-${activity}`}>{STATE_LABEL[activity]}</div>
-            <div className="hud-hint">{STATE_HINT[activity]}</div>
+            <div className="hud-hint">{hudHint}</div>
           </div>
           <div className="hud-corners" aria-hidden="true">
             <span />
@@ -647,9 +610,12 @@ export default function App() {
             <span />
             <span />
           </div>
-          {recording && (
+          {(recording || (activity === "listening" && handsFree)) && (
             <div className="listening-banner">
-              <span className="pulse-dot" /> Grabando… suelta el micrófono para enviar
+              <span className="pulse-dot" />{" "}
+              {recording
+                ? "Grabando… suelta el micrófono para enviar"
+                : "Manos libres: escuchando…"}
             </div>
           )}
         </section>
@@ -747,7 +713,8 @@ export default function App() {
                 } catch {
                   /* ignorar */
                 }
-                if (!busyRef.current) void startRecording();
+                manualWantedRef.current = true;
+                if (!busyRef.current) void startManualTalk();
               }}
               onPointerUp={(e) => {
                 try {
@@ -755,9 +722,9 @@ export default function App() {
                 } catch {
                   /* ignorar */
                 }
-                stopRecording();
+                stopManualTalk();
               }}
-              onPointerCancel={() => stopRecording()}
+              onPointerCancel={() => stopManualTalk()}
               onContextMenu={(e) => e.preventDefault()}
             >
               {recording ? <Square size={17} /> : <Mic size={18} />}
@@ -777,11 +744,27 @@ export default function App() {
               placeholder={
                 recording
                   ? "Escuchando tu voz…"
-                  : "Escribe una orden o mantén pulsado el micrófono…"
+                  : handsFree
+                    ? "Habla con XARMAN o escribe una orden…"
+                    : "Escribe una orden o mantén pulsado el micrófono…"
               }
               disabled={busy}
               spellCheck={false}
             />
+
+            <button
+              type="button"
+              className={`icon-toggle ${handsFree ? "on" : "off"}`}
+              onClick={() => setHandsFree((v) => !v)}
+              title={
+                handsFree
+                  ? "Manos libres activado: el micrófono escucha automáticamente (clic para desactivar)"
+                  : "Manos libres desactivado: activa para que el micrófono escuche solo"
+              }
+              aria-label="Alternar manos libres"
+            >
+              <Radio size={18} />
+            </button>
 
             <button
               type="button"
@@ -804,8 +787,8 @@ export default function App() {
             </button>
           </div>
           <div className="composer-hint">
-            Enter para enviar · Shift+Enter nueva línea · Ctrl+Espacio para dictar · Las acciones
-            sensibles siempre piden tu confirmación
+            Manos libres: habla y XARMAN te escucha · Mantén pulsado el micrófono o Ctrl+Espacio
+            para una orden puntual · Las acciones sensibles siempre piden tu confirmación
           </div>
         </section>
       </main>

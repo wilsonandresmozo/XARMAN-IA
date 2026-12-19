@@ -149,34 +149,5 @@ export function speakLocal(
   };
 }
 
-export interface LocalRecognitionResultEvent {
-  resultIndex: number;
-  results: ArrayLike<{
-    isFinal: boolean;
-    0: { transcript: string };
-  }>;
-}
-
-export interface LocalRecognition {
-  lang: string;
-  continuous: boolean;
-  interimResults: boolean;
-  onresult: ((event: LocalRecognitionResultEvent) => void) | null;
-  onerror: ((event: { error?: string }) => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-  abort: () => void;
-}
-
-export type LocalRecognitionCtor = new () => LocalRecognition;
-
-/** Obtiene el reconocedor de voz nativo del navegador (Edge/Chrome), si existe. */
-export function getLocalRecognitionCtor(): LocalRecognitionCtor | null {
-  if (typeof window === "undefined") return null;
-  const w = window as unknown as {
-    SpeechRecognition?: LocalRecognitionCtor;
-    webkitSpeechRecognition?: LocalRecognitionCtor;
-  };
-  return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
-}
+// El dictado (STT) se hace en el backend: OpenAI si hay clave, o Whisper local (faster-whisper).
+// La reproducción de voz local (TTS) usa speakLocal() con las voces de Edge/Windows.

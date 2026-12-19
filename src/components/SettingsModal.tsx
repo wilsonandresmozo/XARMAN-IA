@@ -300,8 +300,8 @@ export default function SettingsModal({
                   suben al repositorio. Cada fila tiene su propio botón Guardar. La misma clave de
                   OpenCode (<code>oc_sk_...</code>) sirve para <strong>OpenCode Go</strong> y{" "}
                   <strong>OpenCode Zen</strong>; las de OpenAI empiezan por <code>sk-</code>{" "}
-                  (opcional: activa la voz premium de OpenAI; sin ella se usa la voz local de
-                  Windows/Edge).
+                  (opcional: activa la voz premium de OpenAI; sin ella se dicta con Whisper local
+                  y se habla con la voz local de Windows/Edge).
                 </p>
                 <div className="secret-rows">
                   {view.providers
@@ -383,8 +383,8 @@ export default function SettingsModal({
                   <span>
                     <strong>Voz activada</strong>
                     <small>
-                      Dictado y respuestas habladas. Con clave de OpenAI usa su voz; sin ella usa
-                      la voz local de Edge/Windows.
+                      Dictado y respuestas habladas. Con clave de OpenAI usa su voz premium; sin
+                      ella dicta con Whisper local y habla con la voz de Edge/Windows.
                     </small>
                   </span>
                 </label>

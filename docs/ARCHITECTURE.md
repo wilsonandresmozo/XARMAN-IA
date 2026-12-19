@@ -17,7 +17,7 @@ Xarman separa claramente **interfaz**, **núcleo local** y **servicios externos*
 │ tools.ts   → 11 herramientas reales con esquema y nivel de riesgo                     │
 │ state.ts   → ajustes, memoria, historial, auditoría, secretos DPAPI                   │
 │ events.ts  → bus SSE + broker de permisos con timeout                                │
-│ voice.ts   → transcripción (STT) y síntesis de voz (TTS) vía OpenAI                   │
+│ voice.ts   → STT (OpenAI o Whisper local) · TTS (OpenAI o voz local de Edge/Windows)  │
 │ llm.ts     → cliente /chat/completions compatible OpenAI (OpenAI, OpenCode Zen, etc.) │
 └───────────────────────────────────────┬───────────────────────────────────────────────┘
                                         ▼
