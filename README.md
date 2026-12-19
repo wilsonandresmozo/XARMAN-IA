@@ -11,7 +11,7 @@ XARMAN es una aplicación de escritorio para Windows que conversa contigo por te
 ## Características
 
 - **HUD estilo Jarvis**: núcleo animado en canvas que reacciona al estado del asistente (en espera, escuchando, procesando, ejecutando, hablando) + consola de chat con actividad de herramientas en tiempo real.
-- **Voz bidireccional sin claves obligatorias**: dictado **push-to-talk** (mantén pulsado el micrófono o `Ctrl+Espacio`) y modo **manos libres** con detección de voz (VAD): el micrófono queda abierto y XARMAN envía tu orden cuando terminas de hablar. Con clave de OpenAI usa su STT/TTS premium; sin ella dicta con **Whisper local** (faster-whisper) y habla con la voz local de Edge/Windows.
+- **Voz bidireccional sin claves obligatorias**: dictado **push-to-talk** (mantén pulsado el micrófono o `Ctrl+Espacio`) y modo **manos libres** con detección de voz (VAD). En manos libres XARMAN **solo obedece si lo llamas por su nombre** («Xarman, …»); tras responder abre una ventana de conversación donde un clasificador semántico sin herramientas decide entre ejecutar (`SI`), ignorar en silencio (`NO`) o preguntarte *«¿Te refieres a mí, señor?»* (`DUDA`). Con clave de OpenAI usa STT/TTS premium; sin ella dicta con **Whisper local** (faster-whisper) y habla con la voz local de Edge/Windows.
 - **Agente autónomo real**: bucle de *tool calling* (`planificar → ejecutar → observar → responder`) con modelo configurable, límite de pasos y manejo de errores.
 - **Multi-proveedor compatible OpenAI**: OpenAI, OpenCode Go (suscripción mensual), OpenCode Zen (modelos gratuitos y de pago) o cualquier endpoint propio (Ollama, LM Studio, OpenRouter…).
 - **Híbrido con OpenCode**: herramienta `delegate_to_opencode` para delegar tareas largas de programación/edición al CLI de OpenCode si está instalado.
@@ -147,6 +147,19 @@ Variables de entorno opcionales: `XARMAN_PORT` (por defecto `4765`), `XARMAN_DAT
 | Custom | La que indiques | — | Cualquier API `/chat/completions` compatible con OpenAI. |
 
 > **OpenCode Go vs Zen:** son dos puertas distintas de OpenCode. La suscripción mensual Go se usa en `https://opencode.ai/inference/go/v1` con modelos como `deepseek-v4.1-flash`, `kimi-k3`, `claude-haiku-5-5`…; Zen (`/zen/v1`) ofrece modelos gratuitos (con límite) y modelos de pago con saldo. XARMAN envía la cabecera `x-opencode-session` que Go exige para enrutar y cachear.
+
+### Manos libres y activación (Ajustes → Manos libres y activación)
+
+| Modo | Comportamiento |
+| --- | --- |
+| **Seguimiento** (recomendado) | Solo ejecuta si dices «Xarman» (al inicio o al final de la frase) o si estás dentro de la ventana de conversación posterior a una respuesta. En la ventana, el clasificador (`deepseek-v4.1-flash-fast` por defecto, sin herramientas) decide `SI` / `NO` / `DUDA`. Si es `DUDA`, pregunta «¿Te refieres a mí, señor?» y espera un «sí» o «no». |
+| **Estricto** | Siempre exige la palabra de activación (salvo que XARMAN te haya preguntado «¿Sí, señor?» o «¿Te refieres a mí?»). |
+| **Libre** | Todo lo escuchado se envía al agente (solo para pruebas). |
+
+- Palabra de activación configurable (por defecto `Xarman`, con variantes que suele escribir Whisper como `Charman`/`Sarmán`).
+- Ventana de conversación configurable (por defecto 25 s; se reinicia con cada respuesta).
+- Las frases ignoradas se descartan localmente: no se envían a OpenCode ni se guardan en el historial.
+- Pulsar el micrófono o `Ctrl+Espacio` implica intención directa y no exige palabra de activación.
 
 ### OpenCode híbrido (opcional)
 

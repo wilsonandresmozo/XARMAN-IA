@@ -101,7 +101,7 @@ export async function chatCompletion(
   cfg: ResolvedProvider,
   messages: unknown[],
   tools?: unknown[],
-  opts: { sessionId?: string } = {},
+  opts: { sessionId?: string; timeoutMs?: number } = {},
 ): Promise<Record<string, unknown>> {
   const body: Record<string, unknown> = { model: cfg.model, messages };
   if (tools && tools.length > 0) {
@@ -126,7 +126,7 @@ export async function chatCompletion(
       headers,
       body: JSON.stringify(body),
     },
-    120_000,
+    opts.timeoutMs ?? 120_000,
   );
 
   const text = await res.text();

@@ -17,6 +17,14 @@ export interface AppSettings {
   max_steps: number;
   opencode_command: string;
   custom_instructions: string;
+  /// Modo de activación en manos libres: strict | followup | free
+  addressing_mode: string;
+  /// Segundos de ventana de conversación tras cada respuesta (modo followup)
+  followup_seconds: number;
+  /// Palabra de activación (por defecto "Xarman")
+  wake_word: string;
+  /// Modelo opcional para el clasificador de "¿me habla a mí?" (vacío = automático)
+  gate_model: string;
 }
 
 export interface ProviderPreset {
@@ -71,6 +79,10 @@ export function defaultSettings(): AppSettings {
     max_steps: 12,
     opencode_command: "opencode",
     custom_instructions: "",
+    addressing_mode: "followup",
+    followup_seconds: 25,
+    wake_word: "Xarman",
+    gate_model: "",
   };
 }
 
@@ -89,6 +101,13 @@ export function normalizeSettings(input: Partial<AppSettings> | null | undefined
   const maxSteps = Number.isFinite(maxStepsRaw)
     ? Math.min(25, Math.max(1, Math.round(maxStepsRaw)))
     : base.max_steps;
+  const modeRaw = String(src.addressing_mode ?? base.addressing_mode).trim().toLowerCase();
+  const addressingMode =
+    modeRaw === "strict" || modeRaw === "free" ? modeRaw : "followup";
+  const followupRaw = Number(src.followup_seconds ?? base.followup_seconds);
+  const followupSeconds = Number.isFinite(followupRaw)
+    ? Math.min(120, Math.max(5, Math.round(followupRaw)))
+    : base.followup_seconds;
   return {
     provider: safeProvider,
     model: String(src.model ?? base.model).trim().slice(0, 120),
@@ -103,6 +122,10 @@ export function normalizeSettings(input: Partial<AppSettings> | null | undefined
     max_steps: maxSteps,
     opencode_command: (String(src.opencode_command ?? base.opencode_command).trim() || "opencode").slice(0, 120),
     custom_instructions: String(src.custom_instructions ?? base.custom_instructions).trim().slice(0, 2000),
+    addressing_mode: addressingMode,
+    followup_seconds: followupSeconds,
+    wake_word: (String(src.wake_word ?? base.wake_word).trim() || "Xarman").slice(0, 30),
+    gate_model: String(src.gate_model ?? base.gate_model).trim().slice(0, 80),
   };
 }
 

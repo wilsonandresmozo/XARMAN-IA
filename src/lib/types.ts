@@ -11,6 +11,10 @@ export interface AppSettings {
   max_steps: number;
   opencode_command: string;
   custom_instructions: string;
+  addressing_mode: "strict" | "followup" | "free";
+  followup_seconds: number;
+  wake_word: string;
+  gate_model: string;
 }
 
 export interface ProviderPreset {

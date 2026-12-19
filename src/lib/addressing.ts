@@ -1,0 +1,152 @@
+/**
+ * Reglas locales de activación (sin costo de API) para el modo manos libres:
+ *  - Extractar la palabra de activación ("Xarman" y variantes que suele escribir Whisper).
+ *  - Clasificar respuestas cortas de confirmación ("sí", "no", …).
+ */
+
+export type AddressingMode = "strict" | "followup" | "free";
+export type GateDecision = "si" | "no" | "duda";
+export type ConfirmationAnswer = "yes" | "no" | "unknown";
+
+export interface WakeResult {
+  matched: boolean;
+  command: string;
+}
+
+const XARMAN_VARIANTS = [
+  "xarman",
+  "xarmán",
+  "charman",
+  "charmán",
+  "sarman",
+  "harman",
+  "jarman",
+  "sharman",
+  "xar man",
+  "zar man",
+  "exarman",
+  "xarmen",
+  "xarmar",
+];
+
+const WAKE_FILLERS = new Set(["oye", "hey", "ey", "eh", "hola", "mira", "escucha", "ey"]);
+
+export function normalizeText(text: string): string {
+  return text
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9ñ\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+interface Token {
+  orig: string;
+  norm: string;
+}
+
+function tokenize(text: string): Token[] {
+  const raw = text.match(/\S+/g) ?? [];
+  const tokens: Token[] = [];
+  for (const orig of raw) {
+    const norm = normalizeText(orig);
+    if (norm) tokens.push({ orig, norm });
+  }
+  return tokens;
+}
+
+function variantsFor(wakeWord: string): string[][] {
+  const base = normalizeText(wakeWord) || "xarman";
+  const set = new Set<string>([base]);
+  if (base === "xarman") {
+    for (const variant of XARMAN_VARIANTS) set.add(variant);
+  }
+  return [...set].map((variant) => variant.split(" "));
+}
+
+function matchVariantAt(tokens: Token[], start: number, variants: string[][]): number {
+  for (const words of variants) {
+    if (start + words.length > tokens.length) continue;
+    let ok = true;
+    for (let i = 0; i < words.length; i++) {
+      if (tokens[start + i].norm !== words[i]) {
+        ok = false;
+        break;
+      }
+    }
+    if (ok) return words.length;
+  }
+  return 0;
+}
+
+/**
+ * Detecta si la frase empieza (o termina) con la palabra de activación.
+ * Solo cuenta como activación si el nombre está al inicio (vocativo directo:
+ * "Xarman, abre…" / "Oye Xarman, …") o al final ("abre…, Xarman").
+ * Si el nombre aparece en medio de una frase ("ayer Xarman me abrió…") NO activa.
+ */
+export function extractWakeCommand(text: string, wakeWord = "Xarman"): WakeResult {
+  const tokens = tokenize(text);
+  if (tokens.length === 0) return { matched: false, command: "" };
+  const variants = variantsFor(wakeWord);
+
+  // 1) Inicio directo: "Xarman, ..."
+  let matchedLen = matchVariantAt(tokens, 0, variants);
+  if (matchedLen > 0) {
+    const command = tokens
+      .slice(matchedLen)
+      .map((t) => t.orig)
+      .join(" ")
+      .replace(/^[,.;:¿?¡!\-]+/, "")
+      .trim();
+    return { matched: true, command };
+  }
+
+  // 2) Inicio con muletilla: "Oye Xarman, ..." / "Hey Xarman ..."
+  if (tokens.length >= 2 && WAKE_FILLERS.has(tokens[0].norm)) {
+    matchedLen = matchVariantAt(tokens, 1, variants);
+    if (matchedLen > 0) {
+      const command = tokens
+        .slice(1 + matchedLen)
+        .map((t) => t.orig)
+        .join(" ")
+        .replace(/^[,.;:¿?¡!\-]+/, "")
+        .trim();
+      return { matched: true, command };
+    }
+  }
+
+  // 3) Al final como vocativo: "abre la puerta, Xarman"
+  for (const words of variants) {
+    const start = tokens.length - words.length;
+    if (start <= 0) continue;
+    if (matchVariantAt(tokens, start, [words]) === words.length) {
+      const command = tokens
+        .slice(0, start)
+        .map((t) => t.orig)
+        .join(" ")
+        .replace(/[,.;:¿?¡!\-]+$/, "")
+        .trim();
+      return { matched: true, command };
+    }
+  }
+
+  return { matched: false, command: "" };
+}
+
+const NO_RE =
+  /^(no|nop|nel|nada|para nada|cancel|cancela|cancelalo|dejalo|olvidalo|no era|no es para ti|no gracias|no senor|no senora|era para otro|hablaba con otro|disculpa|perdon)\b/;
+const YES_RE =
+  /^(si|sip|sii+|claro|hazlo|adelante|correcto|dale|obvio|yes|ok|okay|de una|por supuesto|era para ti|es para ti|te hablo a ti|si hazlo|si por favor|si senor|si senora|eso era para ti|eso es para ti)\b/;
+const YES_CONTAINS_RE = /\b(era|es) para ti\b/;
+
+/** Interpreta una respuesta corta del usuario a "¿Te refieres a mí, señor?". */
+export function classifyConfirmation(text: string): ConfirmationAnswer {
+  const normalized = normalizeText(text);
+  if (!normalized) return "unknown";
+  if (NO_RE.test(normalized)) return "no";
+  if (YES_RE.test(normalized)) return "yes";
+  if (YES_CONTAINS_RE.test(normalized)) return "yes";
+  return "unknown";
+}

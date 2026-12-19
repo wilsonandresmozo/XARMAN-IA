@@ -4,6 +4,7 @@ import fs from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import { sendMessage } from "./agent";
+import { classifyAddressing } from "./gate";
 import {
   addSseClient,
   closeAllEvents,
@@ -354,6 +355,23 @@ async function handleApi(
       sendJson(res, 400, { error: message });
     } finally {
       busy = false;
+    }
+    return;
+  }
+
+  if (pathname === "/api/gate/classify" && method === "POST") {
+    const body = await readJson<{ text?: string }>(req);
+    const text = String(body.text ?? "").trim();
+    if (!text) {
+      sendJson(res, 200, { decision: "no" });
+      return;
+    }
+    try {
+      const decision = await classifyAddressing(store, text);
+      sendJson(res, 200, { decision });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      sendJson(res, 400, { error: message });
     }
     return;
   }

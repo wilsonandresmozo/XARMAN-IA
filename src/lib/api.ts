@@ -74,6 +74,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ text }),
     }),
+  gateClassify: (text: string) =>
+    request<{ decision: "si" | "no" | "duda" }>("/api/gate/classify", {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    }),
   newConversation: () =>
     request<{ ok: true }>("/api/conversation/new", { method: "POST" }),
   getHistory: () =>

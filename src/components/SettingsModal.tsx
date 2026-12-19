@@ -456,6 +456,76 @@ export default function SettingsModal({
 
               <section className="settings-card span-2">
                 <div className="card-title">
+                  <Sparkles size={16} /> Manos libres y activación
+                </div>
+                <div className="field-row">
+                  <label className="field grow">
+                    <span>Modo de activación</span>
+                    <select
+                      value={draft.addressing_mode}
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          addressing_mode: e.target.value as AppSettings["addressing_mode"],
+                        })
+                      }
+                    >
+                      <option value="followup">
+                        Seguimiento (recomendado): nombre + ventana de conversación
+                      </option>
+                      <option value="strict">
+                        Estricto: siempre exige la palabra de activación
+                      </option>
+                      <option value="free">
+                        Libre: todo lo escuchado se envía (solo pruebas)
+                      </option>
+                    </select>
+                  </label>
+                  <label className="field" style={{ flex: "0 0 130px" }}>
+                    <span>Ventana (segundos)</span>
+                    <input
+                      type="number"
+                      min={5}
+                      max={120}
+                      value={draft.followup_seconds}
+                      onChange={(e) =>
+                        setDraft({ ...draft, followup_seconds: Number(e.target.value) })
+                      }
+                    />
+                  </label>
+                </div>
+                <div className="field-row">
+                  <label className="field grow">
+                    <span>Palabra de activación</span>
+                    <input
+                      value={draft.wake_word}
+                      onChange={(e) => setDraft({ ...draft, wake_word: e.target.value })}
+                      placeholder="Xarman"
+                      spellCheck={false}
+                    />
+                  </label>
+                  <label className="field grow">
+                    <span>Modelo clasificador (opcional, vacío = automático)</span>
+                    <input
+                      value={draft.gate_model}
+                      onChange={(e) => setDraft({ ...draft, gate_model: e.target.value })}
+                      placeholder="deepseek-v4.1-flash-fast"
+                      spellCheck={false}
+                    />
+                  </label>
+                </div>
+                <p className="card-hint">
+                  En manos libres, XARMAN solo ejecuta si escucha «{draft.wake_word || "Xarman"}»
+                  (al inicio o al final de la frase). Dentro de la ventana de conversación, un
+                  clasificador rápido sin herramientas decide entre <strong>sí</strong> (ejecuta),{" "}
+                  <strong>no</strong> (ignora en silencio) o <strong>duda</strong> (te pregunta
+                  «¿Te refieres a mí, señor?» antes de hacer nada). Las frases ignoradas no se
+                  guardan ni salen de tu PC.
+                </p>
+              </section>
+
+              <section className="settings-card span-2">
+                <div className="card-title">
                   <Brain size={16} /> Personalidad extra
                 </div>
                 <label className="field">

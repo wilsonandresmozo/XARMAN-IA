@@ -32,6 +32,7 @@ import {
   type PlaybackHandle,
 } from "./lib/audio";
 import { VoiceCapture } from "./lib/voiceCapture";
+import { classifyConfirmation, extractWakeCommand } from "./lib/addressing";
 import type {
   ActivityState,
   ChatMessage,
@@ -116,6 +117,8 @@ export default function App() {
   const [handsFree, setHandsFree] = useState<boolean>(
     () => localStorage.getItem("xarman.handsfree") !== "0",
   );
+  const [followupActive, setFollowupActive] = useState(false);
+  const [pendingConfirm, setPendingConfirm] = useState(false);
   const [recording, setRecording] = useState(false);
   const [connected, setConnected] = useState(true);
   const [loading, setLoading] = useState(true);
@@ -127,6 +130,10 @@ export default function App() {
   const audioRef = useRef<PlaybackHandle | null>(null);
   const captureRef = useRef<VoiceCapture | null>(null);
   const manualWantedRef = useRef(false);
+  const followupUntilRef = useRef(0);
+  const followupTimerRef = useRef<number | null>(null);
+  const pendingConfirmRef = useRef<{ command: string; expiresAt: number } | null>(null);
+  const pendingTimerRef = useRef<number | null>(null);
   const toastTimer = useRef<number | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -302,12 +309,75 @@ export default function App() {
     [showToast, stopAudio],
   );
 
+  const clearPendingConfirm = useCallback(() => {
+    pendingConfirmRef.current = null;
+    if (pendingTimerRef.current) {
+      window.clearTimeout(pendingTimerRef.current);
+      pendingTimerRef.current = null;
+    }
+    setPendingConfirm(false);
+  }, []);
+
+  const clearFollowupWindow = useCallback(() => {
+    followupUntilRef.current = 0;
+    if (followupTimerRef.current) {
+      window.clearTimeout(followupTimerRef.current);
+      followupTimerRef.current = null;
+    }
+    setFollowupActive(false);
+  }, []);
+
+  const openFollowupWindow = useCallback((force = false) => {
+    const settings = viewRef.current?.settings;
+    if (!settings) return;
+    if (!force && settings.addressing_mode !== "followup") return;
+    const seconds = Math.min(120, Math.max(5, settings.followup_seconds || 25));
+    const ms = seconds * 1000;
+    followupUntilRef.current = Date.now() + ms;
+    setFollowupActive(true);
+    if (followupTimerRef.current) window.clearTimeout(followupTimerRef.current);
+    followupTimerRef.current = window.setTimeout(() => {
+      followupUntilRef.current = 0;
+      followupTimerRef.current = null;
+      setFollowupActive(false);
+    }, ms);
+  }, []);
+
+  const executeCommand = useCallback(
+    (command: string) => {
+      const clean = command.trim();
+      if (!clean) return;
+      clearPendingConfirm();
+      setInput("");
+      sendRef.current(clean);
+    },
+    [clearPendingConfirm],
+  );
+
+  const askConfirmation = useCallback(
+    (command: string) => {
+      clearPendingConfirm();
+      const waitMs = 12_000;
+      pendingConfirmRef.current = { command, expiresAt: Date.now() + waitMs };
+      setPendingConfirm(true);
+      pendingTimerRef.current = window.setTimeout(() => {
+        pendingConfirmRef.current = null;
+        pendingTimerRef.current = null;
+        setPendingConfirm(false);
+      }, waitMs);
+      setActivity("idle");
+      void speakReply("¿Te refieres a mí, señor?");
+    },
+    [clearPendingConfirm, speakReply],
+  );
+
   const runSend = useCallback(
     async (text: string) => {
       if (!text || busyRef.current) return;
       busyRef.current = true;
       setBusy(true);
       setTools([]);
+      clearPendingConfirm();
       stopAudio();
       setMessages((prev) => [...prev, { id: uid(), role: "user", content: text, ts: Date.now() }]);
       setActivity("thinking");
@@ -323,6 +393,8 @@ export default function App() {
             meta: `${reply.provider} · ${reply.model} · ${reply.steps} paso(s)`,
           },
         ]);
+        // Tras cada respuesta se abre (en modo Seguimiento) la ventana de conversación.
+        openFollowupWindow();
         const shouldSpeak =
           autoSpeakRef.current && Boolean(viewRef.current?.settings.voice_enabled);
         if (shouldSpeak) {
@@ -343,12 +415,18 @@ export default function App() {
         setBusy(false);
       }
     },
-    [speakReply, stopAudio],
+    [clearPendingConfirm, openFollowupWindow, speakReply, stopAudio],
   );
 
   function handleSend(override?: string) {
     const text = (override ?? input).trim();
     if (!text || busyRef.current) return;
+    // Si hay una pregunta de confirmación pendiente, un "sí"/"no" escrito también la responde.
+    if (pendingConfirmRef.current && classifyConfirmation(text) !== "unknown") {
+      setInput("");
+      void processVadText(text);
+      return;
+    }
     setInput("");
     void runSend(text);
   }
@@ -363,25 +441,115 @@ export default function App() {
     return captureRef.current;
   }, []);
 
-  const transcribeAndSend = useCallback(
-    async (wav: Blob) => {
-      setActivity("thinking");
+  const transcribeWav = useCallback(async (wav: Blob): Promise<string> => {
+    const base64 = await blobToBase64(wav);
+    const { text } = await api.transcribeAudio(base64, "audio/wav");
+    return text.trim();
+  }, []);
+
+  /**
+   * Decide qué hacer con una frase escuchada en manos libres:
+   *  - Confirmación pendiente ("¿Te refieres a mí?") → sí / no.
+   *  - Modo libre → se envía todo.
+   *  - Palabra de activación ("Xarman…") → se ejecuta directo.
+   *  - Ventana de seguimiento → clasificador semántico sin herramientas: SI / NO / DUDA.
+   *  - Fuera de ventana → se descarta localmente (no se envía a ningún modelo).
+   */
+  const processVadText = useCallback(
+    async (rawText: string) => {
+      const text = rawText.trim();
+      if (!text) {
+        setActivity("idle");
+        return;
+      }
+      const settings = viewRef.current?.settings;
+      const mode = settings?.addressing_mode ?? "followup";
+      const wakeWord = settings?.wake_word || "Xarman";
+
+      // 1) Respondiendo a "¿Te refieres a mí, señor?"
+      const pending = pendingConfirmRef.current;
+      if (pending && pending.expiresAt > Date.now()) {
+        const wake = extractWakeCommand(text, wakeWord);
+        if (wake.matched) {
+          if (wake.command) {
+            clearPendingConfirm();
+            executeCommand(wake.command);
+          } else {
+            setActivity("idle");
+          }
+          return;
+        }
+        const answer = classifyConfirmation(text);
+        if (answer === "yes") {
+          const command = pending.command;
+          clearPendingConfirm();
+          executeCommand(command);
+          return;
+        }
+        if (answer === "no") {
+          clearPendingConfirm();
+          setActivity("idle");
+          return;
+        }
+        // Respuesta no concluyente: seguimos esperando dentro del tiempo restante.
+        setActivity("idle");
+        return;
+      } else if (pending) {
+        clearPendingConfirm();
+      }
+
+      // 2) Modo libre (solo para pruebas): todo se envía al agente.
+      if (mode === "free") {
+        executeCommand(text);
+        return;
+      }
+
+      // 3) Palabra de activación explícita al inicio o al final de la frase.
+      const wake = extractWakeCommand(text, wakeWord);
+      if (wake.matched) {
+        if (wake.command) {
+          executeCommand(wake.command);
+          return;
+        }
+        // Solo dijo el nombre: responder "¿Sí, señor?" y abrir ventana de conversación.
+        openFollowupWindow(true);
+        setActivity("idle");
+        void speakReply("¿Sí, señor?");
+        return;
+      }
+
+      // 4) Sin palabra de activación: solo válido dentro de la ventana de seguimiento.
+      const inFollowup = followupUntilRef.current > Date.now();
+      if (!inFollowup) {
+        // No va dirigido a XARMAN (o modo estricto): se descarta en silencio.
+        setActivity("idle");
+        return;
+      }
+
+      // 5) Ventana activa: clasificador semántico SIN herramientas.
       try {
-        const base64 = await blobToBase64(wav);
-        const { text } = await api.transcribeAudio(base64, "audio/wav");
-        const clean = text.trim();
-        if (clean && !busyRef.current) {
-          setInput("");
-          sendRef.current(clean);
-        } else if (!busyRef.current) {
+        const { decision } = await api.gateClassify(text);
+        if (decision === "si") {
+          executeCommand(text);
+        } else if (decision === "duda") {
+          askConfirmation(text);
+        } else {
+          // NO: conversación ajena; se ignora en silencio.
           setActivity("idle");
         }
       } catch (error) {
         showToast(errorMessage(error));
-        setActivity((p) => (p === "thinking" ? "idle" : p));
+        setActivity("idle");
       }
     },
-    [showToast],
+    [
+      askConfirmation,
+      clearPendingConfirm,
+      executeCommand,
+      openFollowupWindow,
+      showToast,
+      speakReply,
+    ],
   );
 
   const startManualTalk = useCallback(async () => {
@@ -414,8 +582,27 @@ export default function App() {
       setActivity((p) => (p === "listening" ? "idle" : p));
       return;
     }
-    void transcribeAndSend(wav);
-  }, [transcribeAndSend]);
+    setActivity("thinking");
+    void (async () => {
+      try {
+        const text = await transcribeWav(wav);
+        if (!text) {
+          setActivity("idle");
+          return;
+        }
+        // Pulsar el micrófono implica intención directa; si hay una confirmación
+        // pendiente, la respuesta se procesa como tal.
+        if (pendingConfirmRef.current) {
+          await processVadText(text);
+        } else {
+          executeCommand(text);
+        }
+      } catch (error) {
+        showToast(errorMessage(error));
+        setActivity((p) => (p === "thinking" ? "idle" : p));
+      }
+    })();
+  }, [executeCommand, processVadText, showToast, transcribeWav]);
 
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
@@ -477,7 +664,19 @@ export default function App() {
             setActivity((p) => (p === "idle" || p === "listening" ? "listening" : p)),
           onSegment: (wav) => {
             setActivity("thinking");
-            void transcribeAndSend(wav);
+            void (async () => {
+              try {
+                const text = await transcribeWav(wav);
+                if (!text) {
+                  setActivity("idle");
+                  return;
+                }
+                await processVadText(text);
+              } catch (error) {
+                showToast(errorMessage(error));
+                setActivity((p) => (p === "thinking" ? "idle" : p));
+              }
+            })();
           },
         });
       } catch {
@@ -492,7 +691,7 @@ export default function App() {
       cancelled = true;
       captureRef.current?.stopVad();
     };
-  }, [canListenVad, getCapture, transcribeAndSend, showToast]);
+  }, [canListenVad, getCapture, processVadText, showToast, transcribeWav]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -501,6 +700,8 @@ export default function App() {
   useEffect(
     () => () => {
       audioRef.current?.stop();
+      if (followupTimerRef.current) window.clearTimeout(followupTimerRef.current);
+      if (pendingTimerRef.current) window.clearTimeout(pendingTimerRef.current);
       const capture = captureRef.current;
       captureRef.current = null;
       if (capture) void capture.close();
@@ -525,6 +726,8 @@ export default function App() {
       return;
     }
     stopAudio();
+    clearPendingConfirm();
+    clearFollowupWindow();
     try {
       await api.newConversation();
       setMessages([welcomeMessage()]);
@@ -543,10 +746,16 @@ export default function App() {
   }
 
   const hasActiveKey = view ? view.secrets[view.settings.provider] : true;
-  const hudHint =
-    activity === "idle" && handsFree
-      ? "Manos libres activado: habla cuando quieras, señor."
-      : STATE_HINT[activity];
+  const wakeLabel = view?.settings.wake_word || "Xarman";
+  const hudHint = pendingConfirm
+    ? "¿Te refieres a mí, señor? Di «sí» o «no»."
+    : activity === "listening" && handsFree && !recording
+      ? "Te escucho…"
+      : activity === "idle" && handsFree
+        ? followupActive
+          ? "Te sigo escuchando… puedes continuar la conversación sin repetir mi nombre."
+          : `Di «${wakeLabel}» para darme una orden, señor.`
+        : STATE_HINT[activity];
 
   return (
     <div className="app-shell">
@@ -615,7 +824,9 @@ export default function App() {
               <span className="pulse-dot" />{" "}
               {recording
                 ? "Grabando… suelta el micrófono para enviar"
-                : "Manos libres: escuchando…"}
+                : pendingConfirm
+                  ? "Escuchando tu respuesta (sí / no)…"
+                  : "Manos libres: te escucho…"}
             </div>
           )}
         </section>
@@ -787,8 +998,9 @@ export default function App() {
             </button>
           </div>
           <div className="composer-hint">
-            Manos libres: habla y XARMAN te escucha · Mantén pulsado el micrófono o Ctrl+Espacio
-            para una orden puntual · Las acciones sensibles siempre piden tu confirmación
+            Manos libres: di «{wakeLabel}» y tu orden · En conversación puedes continuar sin
+            repetir el nombre · Mantén pulsado el micrófono o Ctrl+Espacio para una orden puntual ·
+            Las acciones sensibles siempre piden tu confirmación
           </div>
         </section>
       </main>

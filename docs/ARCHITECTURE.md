@@ -14,6 +14,7 @@ Xarman separa claramente **interfaz**, **núcleo local** y **servicios externos*
 ┌───────────────┴──────────────────────── Núcleo local (Node.js, 127.0.0.1:4765) ──────┐
 │ index.ts   → HTTP + estáticos + CSP + SSE + apertura de la ventana Edge              │
 │ agent.ts   → prompt Xarman, bucle de tool calling, historial                         │
+│ gate.ts    → clasificador sin herramientas SI/NO/DUDA para manos libres              │
 │ tools.ts   → 11 herramientas reales con esquema y nivel de riesgo                     │
 │ state.ts   → ajustes, memoria, historial, auditoría, secretos DPAPI                   │
 │ events.ts  → bus SSE + broker de permisos con timeout                                │
@@ -67,6 +68,7 @@ Todas requieren `X-Xarman-Token` (cabecera) o `token` en query para SSE.
 | POST | `/api/chat` | Ejecuta un turno completo del agente (una tarea a la vez). |
 | GET | `/api/history` | Historial persistente user/assistant. |
 | POST | `/api/conversation/new` | Limpia el historial. |
+| POST | `/api/gate/classify` | Clasificador semántico sin herramientas: `{ text }` → `{ decision: "si" \\| "no" \\| "duda" }`. |
 | POST | `/api/permission` | Responde a una solicitud de permiso. |
 | GET | `/api/audit?limit=N` | Últimas N entradas de auditoría (orden inverso). |
 | GET | `/api/memory` | Hechos recordados. |
