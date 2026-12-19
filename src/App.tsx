@@ -134,6 +134,7 @@ export default function App() {
   const followupTimerRef = useRef<number | null>(null);
   const pendingConfirmRef = useRef<{ command: string; expiresAt: number } | null>(null);
   const pendingTimerRef = useRef<number | null>(null);
+  const lastUnclearAtRef = useRef(0);
   const toastTimer = useRef<number | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -284,30 +285,35 @@ export default function App() {
         setActivity((prev) => (prev === "speaking" ? "idle" : prev));
       };
 
-      // Si hay clave de OpenAI se usa su voz (más natural). Si no, o si falla, voz local.
-      if (current.secrets.openai) {
-        try {
-          const speech = await api.synthesizeSpeech(clean);
-          audioRef.current = playAudioBase64(speech.audio_base64, speech.mime, finish);
+      // El backend usa OpenAI si hay clave o la voz local de Windows (SAPI) si no.
+      // Si el backend falla, se intenta la voz del navegador como último recurso.
+      try {
+        const speech = await api.synthesizeSpeech(clean);
+        audioRef.current = playAudioBase64(speech.audio_base64, speech.mime, finish);
+        return;
+      } catch (error) {
+        if (localTtsAvailable()) {
+          audioRef.current = speakLocal(clean, current.settings.voice_name, finish);
           return;
-        } catch (error) {
-          if (!localTtsAvailable()) {
-            showToast(errorMessage(error));
-            finish();
-            return;
-          }
         }
-      }
-
-      if (localTtsAvailable()) {
-        audioRef.current = speakLocal(clean, current.settings.voice_name, finish);
-      } else {
-        showToast("No hay voz disponible. Instala voces en Windows o agrega una clave de OpenAI.");
+        showToast(errorMessage(error));
         finish();
       }
     },
     [showToast, stopAudio],
   );
+
+  /** Aviso hablado cuando se detectó voz pero la transcripción llegó vacía (con enfriamiento). */
+  const speakNotUnderstood = useCallback(() => {
+    const now = Date.now();
+    if (now - lastUnclearAtRef.current < 8000) {
+      setActivity("idle");
+      return;
+    }
+    lastUnclearAtRef.current = now;
+    setActivity("idle");
+    void speakReply("No entendí lo que dijiste, señor.");
+  }, [speakReply]);
 
   const clearPendingConfirm = useCallback(() => {
     pendingConfirmRef.current = null;
@@ -491,8 +497,9 @@ export default function App() {
           setActivity("idle");
           return;
         }
-        // Respuesta no concluyente: seguimos esperando dentro del tiempo restante.
+        // Respuesta no concluyente: pedimos una respuesta clara y seguimos esperando.
         setActivity("idle");
+        void speakReply("¿Sí o no, señor?");
         return;
       } else if (pending) {
         clearPendingConfirm();
@@ -587,7 +594,7 @@ export default function App() {
       try {
         const text = await transcribeWav(wav);
         if (!text) {
-          setActivity("idle");
+          speakNotUnderstood();
           return;
         }
         // Pulsar el micrófono implica intención directa; si hay una confirmación
@@ -602,7 +609,13 @@ export default function App() {
         setActivity((p) => (p === "thinking" ? "idle" : p));
       }
     })();
-  }, [executeCommand, processVadText, showToast, transcribeWav]);
+  }, [
+    executeCommand,
+    processVadText,
+    showToast,
+    speakNotUnderstood,
+    transcribeWav,
+  ]);
 
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
@@ -668,7 +681,8 @@ export default function App() {
               try {
                 const text = await transcribeWav(wav);
                 if (!text) {
-                  setActivity("idle");
+                  // Se detectó voz pero Whisper no entendió nada: avisamos al usuario.
+                  speakNotUnderstood();
                   return;
                 }
                 await processVadText(text);
@@ -691,7 +705,7 @@ export default function App() {
       cancelled = true;
       captureRef.current?.stopVad();
     };
-  }, [canListenVad, getCapture, processVadText, showToast, transcribeWav]);
+  }, [canListenVad, getCapture, processVadText, showToast, speakNotUnderstood, transcribeWav]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });

@@ -15,6 +15,7 @@ export interface AppSettings {
   followup_seconds: number;
   wake_word: string;
   gate_model: string;
+  local_stt_model: string;
 }
 
 export interface ProviderPreset {

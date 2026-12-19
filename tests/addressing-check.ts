@@ -33,6 +33,18 @@ check(r.matched && r.command === "abre el explorador", "variante de Whisper (Cha
 r = wake("Xarmán, dime la RAM libre");
 check(r.matched && r.command === "dime la RAM libre", "variante con tilde");
 
+r = wake("Xarmen, dime la hora");
+check(r.matched && r.command === "dime la hora", "fuzzy: Xarmen");
+
+r = wake("Sarmon abre la calculadora");
+check(r.matched && r.command === "abre la calculadora", "fuzzy: Sarmon");
+
+r = wake("Exarman, información del PC");
+check(r.matched && r.command === "información del PC", "fuzzy: Exarman");
+
+r = wake("Mañana abre la calculadora");
+check(!r.matched, "palabra parecida que no es el nombre no activa");
+
 r = wake("Abre la calculadora, Xarman");
 check(r.matched && r.command === "Abre la calculadora", "vocativo al final");
 

@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Store } from "../server/src/state";
-import { executeTool } from "../server/src/tools";
+import { executeTool, openaiTools } from "../server/src/tools";
 
 let failures = 0;
 function check(condition: boolean, label: string): void {
@@ -24,6 +24,13 @@ async function main(): Promise<void> {
   store.settings.opencode_command = "opencode-inexistente-xyz";
 
   try {
+    const schemas = JSON.stringify(openaiTools());
+    check(
+      !/"type":"(OBJECT|STRING|INTEGER|BOOLEAN|NUMBER|ARRAY)"/.test(schemas) &&
+        schemas.includes('"type":"object"'),
+      "los esquemas de herramientas usan JSON Schema en minúsculas",
+    );
+
     const info = JSON.parse(await executeTool(store, "get_system_info", {}));
     check(typeof info.sistema_operativo === "string", "get_system_info devuelve sistema operativo");
     check(Array.isArray(info.discos) && info.discos.length > 0, "get_system_info detecta discos");

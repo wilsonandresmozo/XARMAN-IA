@@ -65,9 +65,47 @@ function variantsFor(wakeWord: string): string[][] {
   return [...set].map((variant) => variant.split(" "));
 }
 
+function editDistance(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  const prev = new Array<number>(n + 1);
+  const curr = new Array<number>(n + 1);
+  for (let j = 0; j <= n; j++) prev[j] = j;
+  for (let i = 1; i <= m; i++) {
+    curr[0] = i;
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+    }
+    for (let j = 0; j <= n; j++) prev[j] = curr[j];
+  }
+  return prev[n];
+}
+
+/** Compara una palabra transcrita con una palabra de activación, tolerando errores de Whisper. */
+function wordMatches(token: string, word: string): boolean {
+  if (token === word) return true;
+  if (word === "xarman") {
+    if (token.length < 4 || token.length > 10) return false;
+    if (editDistance(token, "xarman") <= 1) return true;
+    // Confusiones típicas de Whisper con el nombre inventado "Xarman".
+    return /^(xarm|charm|sarm|harm|jarm|sharm|zarm|exarm)/.test(token);
+  }
+  if (word.length >= 4 && Math.abs(token.length - word.length) <= 1) {
+    return editDistance(token, word) <= 1;
+  }
+  return false;
+}
+
 function matchVariantAt(tokens: Token[], start: number, variants: string[][]): number {
   for (const words of variants) {
     if (start + words.length > tokens.length) continue;
+    if (words.length === 1) {
+      if (wordMatches(tokens[start].norm, words[0])) return 1;
+      continue;
+    }
     let ok = true;
     for (let i = 0; i < words.length; i++) {
       if (tokens[start + i].norm !== words[i]) {

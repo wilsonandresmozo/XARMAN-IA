@@ -25,6 +25,8 @@ export interface AppSettings {
   wake_word: string;
   /// Modelo opcional para el clasificador de "¿me habla a mí?" (vacío = automático)
   gate_model: string;
+  /// Modelo local de Whisper para dictado sin OpenAI: tiny | base | small | medium
+  local_stt_model: string;
 }
 
 export interface ProviderPreset {
@@ -83,6 +85,7 @@ export function defaultSettings(): AppSettings {
     followup_seconds: 25,
     wake_word: "Xarman",
     gate_model: "",
+    local_stt_model: "small",
   };
 }
 
@@ -126,6 +129,7 @@ export function normalizeSettings(input: Partial<AppSettings> | null | undefined
     followup_seconds: followupSeconds,
     wake_word: (String(src.wake_word ?? base.wake_word).trim() || "Xarman").slice(0, 30),
     gate_model: String(src.gate_model ?? base.gate_model).trim().slice(0, 80),
+    local_stt_model: (String(src.local_stt_model ?? base.local_stt_model).trim().toLowerCase() || "small").slice(0, 30),
   };
 }
 

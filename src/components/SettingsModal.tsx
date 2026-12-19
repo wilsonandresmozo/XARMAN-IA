@@ -403,7 +403,7 @@ export default function SettingsModal({
                 </label>
                 <div className="field-row">
                   <label className="field grow">
-                    <span>Modelo STT</span>
+                    <span>Modelo STT (OpenAI)</span>
                     <input
                       value={draft.stt_model}
                       onChange={(e) => setDraft({ ...draft, stt_model: e.target.value })}
@@ -411,12 +411,26 @@ export default function SettingsModal({
                     />
                   </label>
                   <label className="field grow">
-                    <span>Modelo TTS</span>
+                    <span>Modelo TTS (OpenAI)</span>
                     <input
                       value={draft.tts_model}
                       onChange={(e) => setDraft({ ...draft, tts_model: e.target.value })}
                       spellCheck={false}
                     />
+                  </label>
+                  <label className="field" style={{ flex: "0 0 150px" }}>
+                    <span>Whisper local</span>
+                    <select
+                      value={draft.local_stt_model}
+                      onChange={(e) =>
+                        setDraft({ ...draft, local_stt_model: e.target.value })
+                      }
+                    >
+                      <option value="tiny">tiny (rápido)</option>
+                      <option value="base">base</option>
+                      <option value="small">small (recomendado)</option>
+                      <option value="medium">medium (lento)</option>
+                    </select>
                   </label>
                 </div>
               </section>

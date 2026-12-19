@@ -41,7 +41,7 @@ export async function transcribeAudio(
   if (apiKey) {
     return transcribeWithOpenAI(store, apiKey, raw, mime);
   }
-  return transcribeLocal(raw);
+  return transcribeLocal(store, raw);
 }
 
 async function transcribeWithOpenAI(
@@ -107,7 +107,7 @@ function localScriptPath(): string {
 }
 
 /** Dictado local sin claves usando faster-whisper (requiere audio WAV del frontend). */
-async function transcribeLocal(raw: string): Promise<string> {
+async function transcribeLocal(store: Store, raw: string): Promise<string> {
   let bytes: Buffer;
   try {
     bytes = Buffer.from(raw, "base64");
@@ -130,8 +130,9 @@ async function transcribeLocal(raw: string): Promise<string> {
   const wavPath = path.join(os.tmpdir(), `xarman-stt-${randomUUID()}.wav`);
   fs.writeFileSync(wavPath, bytes);
   try {
+    const modelName = store.settings.local_stt_model || "small";
     return await new Promise<string>((resolve, reject) => {
-      const child = spawn(python, [script, wavPath, "es"], {
+      const child = spawn(python, [script, wavPath, "es", modelName], {
         windowsHide: true,
         stdio: ["ignore", "pipe", "pipe"],
       });
@@ -182,13 +183,15 @@ async function transcribeLocal(raw: string): Promise<string> {
   }
 }
 
-/** Genera voz (mp3 en base64) a partir de texto usando la API de voz de OpenAI. */
+/**
+ * Genera voz a partir de texto:
+ * - Si hay clave de OpenAI: usa su API de voz (mp3).
+ * - Si no: usa la voz local de Windows (SAPI, WAV), sin claves ni internet.
+ */
 export async function synthesizeSpeech(store: Store, text: string): Promise<SpeechOut> {
   const apiKey = openaiKey(store);
   if (!apiKey) {
-    throw new Error(
-      "La voz de OpenAI no está configurada. XARMAN usará la voz local del sistema.",
-    );
+    return synthesizeWithWindows(text);
   }
   const input = text.trim().slice(0, 4000);
   if (!input) throw new Error("No hay texto para sintetizar.");
@@ -219,4 +222,87 @@ export async function synthesizeSpeech(store: Store, text: string): Promise<Spee
   if (buffer.length === 0) throw new Error("El servicio de voz devolvió audio vacío.");
 
   return { audio_base64: buffer.toString("base64"), mime: "audio/mpeg" };
+}
+
+const TTS_WINDOWS_SCRIPT = `
+$ErrorActionPreference='Stop';
+Add-Type -AssemblyName System.Speech;
+$text=[IO.File]::ReadAllText($env:XARMAN_TTS_TEXT,[Text.Encoding]::UTF8);
+$synth=New-Object System.Speech.Synthesis.SpeechSynthesizer;
+$voices=@($synth.GetInstalledVoices() | ForEach-Object { $_.VoiceInfo });
+$pick=$voices | Where-Object { $_.Culture.Name -like 'es*' -and $_.Gender -eq 'Male' } | Select-Object -First 1;
+if(-not $pick){ $pick=$voices | Where-Object { $_.Culture.Name -like 'es*' } | Select-Object -First 1 };
+if(-not $pick){ $pick=$voices | Where-Object { $_.Name -like '*David*' } | Select-Object -First 1 };
+if($pick){ $synth.SelectVoice($pick.Name) };
+$synth.SetOutputToWaveFile($env:XARMAN_TTS_OUT);
+$synth.Speak($text);
+$synth.Dispose();
+`;
+
+function runPowerShell(script: string, env: NodeJS.ProcessEnv, timeoutMs: number): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const child = spawn("powershell", ["-NoProfile", "-NonInteractive", "-Command", script], {
+      env: { ...process.env, ...env },
+      windowsHide: true,
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    let stderr = "";
+    let settled = false;
+    const finish = (error?: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (error) reject(error);
+      else resolve();
+    };
+    const timer = setTimeout(() => {
+      try {
+        child.kill();
+      } catch {
+        /* ignorar */
+      }
+      finish(new Error("La voz local tardó demasiado (tiempo de espera agotado)."));
+    }, timeoutMs);
+    child.stderr.on("data", (chunk: Buffer) => {
+      if (stderr.length < 10_000) stderr += chunk.toString("utf8");
+    });
+    child.on("error", (error) => {
+      finish(new Error(`No se pudo iniciar la voz local: ${error.message}`));
+    });
+    child.on("close", (code) => {
+      if (code === 0) finish();
+      else finish(new Error(`Error de la voz local: ${(stderr.trim() || `código ${code ?? -1}`).slice(-300)}`));
+    });
+  });
+}
+
+/** Voz local de Windows (System.Speech) sin claves: devuelve WAV en base64. */
+async function synthesizeWithWindows(text: string): Promise<SpeechOut> {
+  const input = text.trim().slice(0, 4000);
+  if (!input) throw new Error("No hay texto para sintetizar.");
+  const wavPath = path.join(os.tmpdir(), `xarman-tts-${randomUUID()}.wav`);
+  const textPath = path.join(os.tmpdir(), `xarman-tts-${randomUUID()}.txt`);
+  fs.writeFileSync(textPath, input, "utf8");
+  try {
+    await runPowerShell(
+      TTS_WINDOWS_SCRIPT,
+      { XARMAN_TTS_TEXT: textPath, XARMAN_TTS_OUT: wavPath },
+      60_000,
+    );
+    if (!fs.existsSync(wavPath)) throw new Error("La voz local de Windows no generó audio.");
+    const bytes = fs.readFileSync(wavPath);
+    if (bytes.length === 0) throw new Error("La voz local de Windows devolvió audio vacío.");
+    return { audio_base64: bytes.toString("base64"), mime: "audio/wav" };
+  } finally {
+    try {
+      fs.unlinkSync(wavPath);
+    } catch {
+      /* ignorar */
+    }
+    try {
+      fs.unlinkSync(textPath);
+    } catch {
+      /* ignorar */
+    }
+  }
 }
