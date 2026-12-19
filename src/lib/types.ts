@@ -15,6 +15,7 @@ export interface AppSettings {
   followup_seconds: number;
   wake_word: string;
   gate_model: string;
+  permission_mode: "ask" | "auto_sensitive" | "autonomous";
   local_stt_model: string;
   local_tts_voice: string;
 }

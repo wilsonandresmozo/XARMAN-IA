@@ -1,5 +1,5 @@
 /**
- * Prueba end-to-end de Xarman sin consumir APIs reales:
+ * Prueba end-to-end de Xarman sin consumir APIs reales (con permission_mode="ask" para validar confirmaciones):
  *  - Levanta un LLM simulado local (formato OpenAI) en el puerto 4899.
  *  - Levanta el servidor real de Xarman en el puerto 4798 con datos temporales.
  *  - Verifica: ajustes, cifrado DPAPI de la clave, stream SSE, permisos,
@@ -171,6 +171,7 @@ try {
       max_steps: 8,
       opencode_command: "opencode",
       custom_instructions: "",
+      permission_mode: "ask",
     }),
   });
   await api("/api/secret", {

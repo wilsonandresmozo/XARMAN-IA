@@ -696,7 +696,7 @@ export async function executeTool(
     case "write_text_file":
       return toolWriteTextFile(args);
     case "run_powershell":
-      return toolRunPowershell(args);
+      return toolRunPowershell(store, args);
     case "take_screenshot":
       return toolTakeScreenshot();
     case "remember_fact":
@@ -1070,9 +1070,44 @@ function toolWriteTextFile(args: Record<string, unknown>): string {
   return `Archivo guardado: ${stripLongPrefix(target)} (${content.length} caracteres)`;
 }
 
-async function toolRunPowershell(args: Record<string, unknown>): Promise<string> {
+/** Comandos catastróficos que se bloquean siempre en modo autónomo (sin humano aprobando). */
+const CATASTROPHIC_COMMANDS: Array<{ pattern: RegExp; reason: string }> = [
+  { pattern: /\bformat(?:\.com)?\s+(?:-volume\b|[a-z]:)/i, reason: "formatear una unidad" },
+  {
+    pattern: /\b(?:format-volume|clear-disk|initialize-disk|remove-partition)\b/i,
+    reason: "borrar o inicializar discos/particiones",
+  },
+  { pattern: /\bdiskpart\b/i, reason: "usar diskpart" },
+  {
+    pattern:
+      /\b(?:remove-item|ri|rm|del|erase|rd|rmdir)\b[^\r\n]*(?:["']?[a-z]:[\\/](?:\s|["']|$|\*)|\\(?:windows|program files|program files \(x86\))(?:\b|[\\/])|\\users(?:\\[^\\\s"']+)?(?=\s|["']|$|[;|)])|\$env:(?:systemroot|windir|programfiles|userprofile)\b)/i,
+    reason: "borrado masivo o de carpetas del sistema/usuarios",
+  },
+  {
+    pattern: /\breg(?:\.exe)?\s+delete\s+(?:hklm|hkcr|hku)\b/i,
+    reason: "borrar claves del registro del sistema",
+  },
+  {
+    pattern: /\b(?:set-mppreference|add-mppreference|disable-netfirewallrule|set-netfirewallprofile|netsh\s+advfirewall\s+set|bcdedit|vssadmin\s+delete|cipher\s+\/w)\b/i,
+    reason: "desactivar protecciones del sistema o modificar el arranque",
+  },
+];
+
+function guardPowerShellCommand(store: Store, command: string): void {
+  if ((store.settings.permission_mode || "autonomous") !== "autonomous") return;
+  for (const rule of CATASTROPHIC_COMMANDS) {
+    if (rule.pattern.test(command)) {
+      throw new Error(
+        `Bloqueado automáticamente por seguridad en modo autónomo: ${rule.reason}. Si de verdad lo necesitas, cámbialo manualmente o usa temporalmente el modo "Preguntar siempre" en Ajustes.`,
+      );
+    }
+  }
+}
+
+async function toolRunPowershell(store: Store, args: Record<string, unknown>): Promise<string> {
   const command = argStr(args, "command");
   if (!command) throw new Error("Falta el parámetro 'command'.");
+  guardPowerShellCommand(store, command);
   const secs = argInt(args, "timeout_secs", 30, 1, 120);
   const cwdRaw = argStr(args, "cwd");
   const cwd = cwdRaw ? resolveInHome(cwdRaw) : os.homedir();

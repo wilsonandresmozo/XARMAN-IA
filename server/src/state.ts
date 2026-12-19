@@ -25,6 +25,8 @@ export interface AppSettings {
   wake_word: string;
   /// Modelo opcional para el clasificador de "¿me habla a mí?" (vacío = automático)
   gate_model: string;
+  /// Política de permisos: ask | auto_sensitive | autonomous
+  permission_mode: string;
   /// Modelo local de Whisper para dictado sin OpenAI: tiny | base | small | medium
   local_stt_model: string;
   /// Voz local para hablar sin OpenAI: es_MX-ald-medium (Piper) | windows (SAPI)
@@ -87,6 +89,7 @@ export function defaultSettings(): AppSettings {
     followup_seconds: 25,
     wake_word: "Xarman",
     gate_model: "",
+    permission_mode: "autonomous",
     local_stt_model: "base",
     local_tts_voice: "es-MX-JorgeNeural",
   };
@@ -110,6 +113,11 @@ export function normalizeSettings(input: Partial<AppSettings> | null | undefined
   const modeRaw = String(src.addressing_mode ?? base.addressing_mode).trim().toLowerCase();
   const addressingMode =
     modeRaw === "strict" || modeRaw === "free" ? modeRaw : "followup";
+  const permissionRaw = String(src.permission_mode ?? base.permission_mode).trim().toLowerCase();
+  const permissionMode =
+    permissionRaw === "ask" || permissionRaw === "auto_sensitive"
+      ? permissionRaw
+      : "autonomous";
   const followupRaw = Number(src.followup_seconds ?? base.followup_seconds);
   const followupSeconds = Number.isFinite(followupRaw)
     ? Math.min(120, Math.max(5, Math.round(followupRaw)))
@@ -132,6 +140,7 @@ export function normalizeSettings(input: Partial<AppSettings> | null | undefined
     followup_seconds: followupSeconds,
     wake_word: (String(src.wake_word ?? base.wake_word).trim() || "Xarman").slice(0, 30),
     gate_model: String(src.gate_model ?? base.gate_model).trim().slice(0, 80),
+    permission_mode: permissionMode,
     local_stt_model: (String(src.local_stt_model ?? base.local_stt_model).trim().toLowerCase() || "base").slice(0, 30),
     local_tts_voice: (String(src.local_tts_voice ?? base.local_tts_voice).trim() || "es-MX-JorgeNeural").slice(0, 60),
   };

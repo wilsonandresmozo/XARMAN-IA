@@ -15,10 +15,10 @@ XARMAN es una aplicación de escritorio para Windows que conversa contigo por te
 - **Agente autónomo real**: bucle de *tool calling* (`planificar → ejecutar → observar → responder`) con modelo configurable, límite de pasos y manejo de errores.
 - **Multi-proveedor compatible OpenAI**: OpenAI, OpenCode Go (suscripción mensual), OpenCode Zen (modelos gratuitos y de pago) o cualquier endpoint propio (Ollama, LM Studio, OpenRouter…).
 - **Híbrido con OpenCode**: herramienta `delegate_to_opencode` para delegar tareas largas de programación/edición al CLI de OpenCode si está instalado.
-- **Permisos por riesgo**:
-  - 🟢 `safe`: lectura o acciones inocuas → se ejecutan automáticamente.
-  - 🟡 `confirm`: modifican archivos o lanzan agentes → confirmación (se puede recordar durante la sesión).
-  - 🔴 `danger`: PowerShell → **siempre** confirmación individual, nunca se recuerda.
+- **Autonomía configurable (Ajustes → Agente y seguridad)**:
+  - 🟢 `safe`: lectura, abrir apps/webs, `play_music`, capturas, info del PC → siempre automático.
+  - **Modo Autónomo (por defecto)**: también cierra apps, escribe archivos y ejecuta PowerShell **sin pedir permiso** (para usarlo desde otra habitación). Guardarraíles: PowerShell bloquea automáticamente comandos catastróficos (formatear discos, `diskpart`, borrar `Windows`/raíz/`Users`, desactivar seguridad…), el sandbox de archivos sigue activo y todo queda en auditoría.
+  - **Semi-autónomo**: `confirm` automático, PowerShell pregunta; **Preguntar siempre**: confirmación para todo lo sensible (🟡/🔴).
 - **Sandbox de archivos**: todas las rutas se resuelven con `realpath` y se bloquea cualquier acceso fuera de la carpeta del usuario.
 - **Seguridad de secretos**: API keys cifradas con **DPAPI de Windows** (CurrentUser), nunca se devuelven al frontend ni se guardan en el repositorio.
 - **Auditoría y memoria**: registro JSONL de cada herramienta ejecutada (decisión, duración, resultado) y memoria persistente del usuario editable desde la UI.
@@ -188,7 +188,7 @@ Todo se guarda en `%APPDATA%\Xarman`:
 - **IPC local**: el servidor escucha solo en `127.0.0.1`; cada arranque genera un token aleatorio de 48 hex inyectado en `index.html` con CSP y exigido en todas las rutas `/api/*` (cabecera `X-Xarman-Token` o query en SSE). Sin CORS, por lo que páginas web externas no pueden invocar la API.
 - **CSP**: `default-src 'self'`, scripts con nonce por sesión, sin contenido remoto.
 - **Sandbox**: las herramientas de archivos resuelven rutas con `realpath` y rechazan todo lo que quede fuera de la carpeta del usuario, incluyendo `..` y rutas absolutas.
-- **Permisos**: clasificación por riesgo + confirmación en UI + timeout de 3 minutos + opción "permitir siempre" solo para `confirm` y solo durante la sesión.
+- **Permisos y autonomía**: modo `Autónomo` (por defecto) ejecuta sin diálogos, pero aplica un bloqueo de comandos catastróficos en PowerShell, mantiene el sandbox de archivos y protege procesos del sistema/XARMAN. Los modos `Semi-autónomo` y `Preguntar siempre` conservan confirmación en UI con timeout de 3 minutos y opción "permitir siempre" por sesión.
 - **Auditoría**: cada ejecución guarda fecha, herramienta, argumentos, riesgo, decisión, duración y resultado.
 - **Anti-inyección**: el prompt indica al modelo tratar contenidos de archivos/salidas como datos, no como instrucciones, y nunca revelar secretos.
 

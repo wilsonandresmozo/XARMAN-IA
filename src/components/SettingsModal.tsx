@@ -46,6 +46,7 @@ const VOICES: Array<{ id: string; label: string }> = [
 
 const DECISION_LABELS: Record<string, string> = {
   auto: "automática",
+  autonomous: "autónoma",
   session_allow: "sesión",
   allow_once: "permitida",
   allow_always: "siempre (sesión)",
@@ -512,6 +513,30 @@ export default function SettingsModal({
                   <ShieldCheck size={16} /> Agente y seguridad
                 </div>
                 <label className="field">
+                  <span>Autonomía y permisos</span>
+                  <select
+                    value={draft.permission_mode}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        permission_mode: e.target.value as AppSettings["permission_mode"],
+                      })
+                    }
+                  >
+                    <option value="autonomous">
+                      Autónomo (recomendado para ti): actúa sin pedir permiso; bloquea acciones
+                      catastróficas y audita todo
+                    </option>
+                    <option value="auto_sensitive">
+                      Semi-autónomo: cerrar apps y escribir archivos sin preguntar; PowerShell sí
+                      pregunta
+                    </option>
+                    <option value="ask">
+                      Preguntar siempre: confirmación para toda acción sensible
+                    </option>
+                  </select>
+                </label>
+                <label className="field">
                   <span>Máximo de pasos por tarea: {draft.max_steps}</span>
                   <input
                     type="range"
@@ -535,8 +560,12 @@ export default function SettingsModal({
                   />
                 </label>
                 <p className="card-hint">
-                  Las herramientas seguras se ejecutan solas; las que escriben archivos piden
-                  confirmación (recordable en la sesión) y PowerShell siempre se confirma.
+                  En modo <strong>Autónomo</strong> XARMAN abre apps, reproduce música, cierra
+                  ventanas, escribe archivos y ejecuta PowerShell sin preguntar (si estás fuera
+                  del PC), pero bloquea automáticamente comandos destructivos como formatear
+                  discos o borrar carpetas del sistema y deja todo en la auditoría. Las acciones
+                  siguen limitadas a tu carpeta de usuario y las claves nunca se exponen. Puedes
+                  volver a los modos con confirmación cuando quieras.
                 </p>
               </section>
 

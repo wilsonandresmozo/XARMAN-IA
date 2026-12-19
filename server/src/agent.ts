@@ -102,11 +102,16 @@ async function authorizeAndRun(
   }
 
   const risk = spec.risk;
+  const policy = store.settings.permission_mode || "autonomous";
+  const autoByPolicy =
+    policy === "autonomous" || (policy === "auto_sensitive" && risk === "confirm");
   let decision = "auto";
   let allowed = true;
 
   if (risk !== "safe") {
-    if (risk === "confirm" && sessionAllows.has(name)) {
+    if (autoByPolicy) {
+      decision = "autonomous";
+    } else if (risk === "confirm" && sessionAllows.has(name)) {
       decision = "session_allow";
     } else {
       const reply = await requestPermission({

@@ -72,6 +72,27 @@ const STATE_HINT: Record<ActivityState, string> = {
   error: "Algo salió mal. Revisa la consola.",
 };
 
+const TOOL_ACTION_LABELS: Record<string, string> = {
+  open_url: "Abriendo página web",
+  play_music: "Buscando y reproduciendo música",
+  open_application: "Abriendo aplicación",
+  close_application: "Cerrando aplicación",
+  list_open_windows: "Revisando ventanas abiertas",
+  get_system_info: "Consultando el sistema",
+  list_directory: "Revisando archivos",
+  read_text_file: "Leyendo archivo",
+  search_files: "Buscando archivos",
+  write_text_file: "Guardando archivo",
+  run_powershell: "Ejecutando comando",
+  take_screenshot: "Tomando captura de pantalla",
+  delegate_to_opencode: "Delegando tarea a OpenCode",
+  remember_fact: "Guardando en memoria",
+};
+
+function toolActionLabel(tool: string): string {
+  return TOOL_ACTION_LABELS[tool] ?? `Ejecutando ${tool}`;
+}
+
 function uid(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -761,15 +782,19 @@ export default function App() {
 
   const hasActiveKey = view ? view.secrets[view.settings.provider] : true;
   const wakeLabel = view?.settings.wake_word || "Xarman";
+  const liveTool = [...tools].reverse().find((t) => t.status === "running");
+  const liveAction = liveTool ? toolActionLabel(liveTool.tool) : null;
   const hudHint = pendingConfirm
     ? "¿Te refieres a mí, señor? Di «sí» o «no»."
-    : activity === "listening" && handsFree && !recording
-      ? "Te escucho…"
-      : activity === "idle" && handsFree
-        ? followupActive
-          ? "Te sigo escuchando… puedes continuar la conversación sin repetir mi nombre."
-          : `Di «${wakeLabel}» para darme una orden, señor.`
-        : STATE_HINT[activity];
+    : activity === "acting" && liveAction
+      ? `${liveAction}…`
+      : activity === "listening" && handsFree && !recording
+        ? "Te escucho…"
+        : activity === "idle" && handsFree
+          ? followupActive
+            ? "Te sigo escuchando… puedes continuar la conversación sin repetir mi nombre."
+            : `Di «${wakeLabel}» para darme una orden, señor.`
+          : STATE_HINT[activity];
 
   return (
     <div className="app-shell">
@@ -888,7 +913,7 @@ export default function App() {
                 <div
                   key={t.id}
                   className={`tool-chip ${t.status}`}
-                  title={t.summary || t.argsSummary || t.tool}
+                  title={t.summary ? `${t.tool} · ${t.summary}` : t.tool}
                 >
                   {t.status === "running" ? (
                     <Loader2 size={13} className="spin" />
@@ -899,7 +924,7 @@ export default function App() {
                   ) : (
                     <X size={13} />
                   )}
-                  <span className="tool-chip-name">{t.tool}</span>
+                  <span className="tool-chip-name">{toolActionLabel(t.tool)}</span>
                   {t.argsSummary && t.argsSummary !== "{}" && (
                     <span className="tool-chip-args">{t.argsSummary}</span>
                   )}

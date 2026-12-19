@@ -109,6 +109,29 @@ async function main(): Promise<void> {
       "run_powershell ejecuta y captura salida",
     );
 
+    let blockedFormat = false;
+    try {
+      await executeTool(store, "run_powershell", { command: "format C:" });
+    } catch (error) {
+      blockedFormat = String(error).includes("Bloqueado automáticamente");
+    }
+    check(blockedFormat, "modo autónomo bloquea comandos catastróficos (format C:)");
+
+    let blockedDelete = false;
+    try {
+      await executeTool(store, "run_powershell", {
+        command: "Remove-Item -Recurse -Force C:\\",
+      });
+    } catch (error) {
+      blockedDelete = String(error).includes("Bloqueado automáticamente");
+    }
+    check(blockedDelete, "modo autónomo bloquea borrado de la raíz del disco");
+
+    const normalCommand = await executeTool(store, "run_powershell", {
+      command: "Get-ChildItem $env:TEMP -ErrorAction SilentlyContinue | Select-Object -First 1 | Out-Null; Write-Output 'ok'",
+    });
+    check(normalCommand.includes("ok"), "comandos normales no se bloquean por error");
+
     const shot = await executeTool(store, "take_screenshot", {});
     const shotPath = shot.replace("Captura guardada en: ", "").trim();
     check(fs.existsSync(shotPath), "take_screenshot guarda una captura PNG");

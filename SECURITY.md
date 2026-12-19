@@ -10,17 +10,24 @@ Xarman ejecuta acciones reales en tu PC, por lo que la seguridad es parte centra
 - Si una clave se filtra (por ejemplo, en un commit o chat), **revócala y genera una nueva** en el panel del proveedor.
 - El repositorio ignora `.env`, `secrets.json`, `api_keys.json`, `*.key`, `*.pem` y `*.log`.
 
-## Modelo de permisos
+## Modelo de permisos y autonomía
 
-| Nivel | Ejemplos | Comportamiento |
-| --- | --- | --- |
-| `safe` | `get_system_info`, `list_directory`, `read_text_file`, `take_screenshot`, `remember_fact`, `open_application`, `open_url` | Se ejecuta sin interrumpir. |
-| `confirm` | `write_text_file`, `delegate_to_opencode` | Muestra un diálogo con los argumentos; permite una vez, siempre (solo esta sesión) o denegar. |
-| `danger` | `run_powershell` | **Siempre** pide confirmación individual; no existe "permitir siempre". |
+Cada herramienta tiene un nivel de riesgo (`safe`, `confirm`, `danger`) y el usuario elige la política en **Ajustes → Agente y seguridad**:
+
+| Política | Comportamiento |
+| --- | --- |
+| `autonomous` (por defecto) | Todo se ejecuta sin preguntar, incluido PowerShell, para que XARMAN trabaje aunque el usuario no esté frente al PC. Se aplica el **bloqueo de comandos catastróficos** (formatear discos, `diskpart`, `clear-disk`, borrar `Windows`/`Program Files`/raíz/`Users`, `reg delete HKLM/HKCR`, desactivar Defender/firewall, `bcdedit`, `vssadmin delete`) y se registra cada acción en la auditoría. |
+| `auto_sensitive` | `confirm` se ejecuta sin preguntar; PowerShell (`danger`) pide confirmación en la UI. |
+| `ask` | Toda acción `confirm`/`danger` pide confirmación en la UI (una vez, siempre por sesión para `confirm`, o denegar). |
+
+- En los modos con confirmación, si el usuario no responde en 3 minutos la acción se cancela (`timeout`).
+- En modo autónomo las herramientas siguen limitadas por el sandbox de archivos (solo `%USERPROFILE%`), la lista de procesos protegidos en `close_application` (no cierra `explorer`, `node`, XARMAN, etc.) y el guard de PowerShell; las claves nunca son accesibles para el modelo.
+- Las decisiones y resultados quedan en `%APPDATA%\Xarman\audit.jsonl` con `decision: "autonomous"` cuando se ejecutó por política.
 
 - Si el usuario no responde en 3 minutos, la acción se cancela (`timeout`).
 - Las decisiones y resultados quedan en `%APPDATA%\Xarman\audit.jsonl`.
-- Las herramientas `danger` no se recuerdan y el agente recibe la denegación como resultado para responder con naturalidad.
+- En `ask`/`auto_sensitive`, las herramientas `danger` no se recuerdan y el agente recibe la denegación como resultado para responder con naturalidad.
+- Advertencia: en `autonomous` no hay humano aprobando; cualquier persona con acceso al micrófono/chat/PC podría ejecutar acciones sensibles. Usa `ask` o `auto_sensitive` si el equipo es compartido.
 
 ## Aislamiento del sistema
 
