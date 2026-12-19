@@ -101,10 +101,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ audioBase64, mime }),
     }),
-  synthesizeSpeech: (text: string) =>
+  synthesizeSpeech: (text: string, voice?: string) =>
     request<SpeechOut>("/api/voice/speech", {
       method: "POST",
-      body: JSON.stringify({ text }),
+      body: JSON.stringify(voice ? { text, voice } : { text }),
     }),
 };
 

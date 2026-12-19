@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Brain,
   Check,
@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { api, errorMessage } from "../lib/api";
+import { playAudioBase64, type PlaybackHandle } from "../lib/audio";
 import type {
   AppSettings,
   AuditEntry,
@@ -73,6 +74,42 @@ export default function SettingsModal({
   const [audit, setAudit] = useState<AuditEntry[]>([]);
   const [memory, setMemory] = useState<MemoryData>({ facts: {} });
   const [loadingTab, setLoadingTab] = useState(false);
+  const previewAudioRef = useRef<PlaybackHandle | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
+
+  useEffect(() => {
+    if (!open) {
+      previewAudioRef.current?.stop();
+      previewAudioRef.current = null;
+      setPreviewBusy(false);
+    }
+  }, [open]);
+
+  useEffect(
+    () => () => {
+      previewAudioRef.current?.stop();
+    },
+    [],
+  );
+
+  async function handlePreviewVoice() {
+    previewAudioRef.current?.stop();
+    previewAudioRef.current = null;
+    setPreviewBusy(true);
+    try {
+      const speech = await api.synthesizeSpeech(
+        "Hola señor, soy Xarman, su asistente personal. ¿En qué puedo ayudarle hoy?",
+        draft.local_tts_voice,
+      );
+      previewAudioRef.current = playAudioBase64(speech.audio_base64, speech.mime, () => {
+        previewAudioRef.current = null;
+        setPreviewBusy(false);
+      });
+    } catch (error) {
+      onToast(errorMessage(error));
+      setPreviewBusy(false);
+    }
+  }
 
   useEffect(() => {
     if (open) {
@@ -384,8 +421,8 @@ export default function SettingsModal({
                     <strong>Voz activada</strong>
                     <small>
                       Dictado y respuestas habladas. Con clave de OpenAI usa su voz premium; sin
-                      ella dicta con Whisper local y habla con Piper en español o la voz de
-                      Windows.
+                      ella habla con la voz neuronal de Microsoft (Jorge) o la alternativa local
+                      Piper/Windows, y dicta con Whisper local.
                     </small>
                   </span>
                 </label>
@@ -434,22 +471,40 @@ export default function SettingsModal({
                     </select>
                   </label>
                 </div>
-                <label className="field">
-                  <span>Voz local sin OpenAI (cuando no hay clave)</span>
-                  <select
-                    value={draft.local_tts_voice}
-                    onChange={(e) =>
-                      setDraft({ ...draft, local_tts_voice: e.target.value })
-                    }
+                <div className="field-row" style={{ alignItems: "flex-end" }}>
+                  <label className="field grow">
+                    <span>Voz local sin OpenAI (cuando no hay clave)</span>
+                    <select
+                      value={draft.local_tts_voice}
+                      onChange={(e) =>
+                        setDraft({ ...draft, local_tts_voice: e.target.value })
+                      }
+                    >
+                      <option value="es-MX-JorgeNeural">Jorge · México (Microsoft, recomendada)</option>
+                      <option value="es-CO-GonzaloNeural">Gonzalo · Colombia (Microsoft)</option>
+                      <option value="es-ES-AlvaroNeural">Álvaro · España (Microsoft, más grave)</option>
+                      <option value="es-US-AlonsoNeural">Alonso · EE. UU. (Microsoft)</option>
+                      <option value="es-AR-TomasNeural">Tomás · Argentina (Microsoft)</option>
+                      <option value="es-CL-LorenzoNeural">Lorenzo · Chile (Microsoft)</option>
+                      <option value="es-PE-AlexNeural">Alex · Perú (Microsoft)</option>
+                      <option value="es-CR-JuanNeural">Juan · Costa Rica (Microsoft)</option>
+                      <option value="es_MX-ald-medium">Piper · Aldo — local sin internet</option>
+                      <option value="windows">Microsoft David — voz de Windows (SAPI)</option>
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    className="btn small secondary"
+                    onClick={() => void handlePreviewVoice()}
+                    disabled={previewBusy}
                   >
-                    <option value="es_MX-ald-medium">
-                      Piper · es_MX-ald — masculina, español latino (recomendada)
-                    </option>
-                    <option value="windows">
-                      Microsoft David — voz de Windows (SAPI, acento inglés)
-                    </option>
-                  </select>
-                </label>
+                    <Volume2 size={14} /> {previewBusy ? "Generando…" : "Probar voz"}
+                  </button>
+                </div>
+                <p className="card-hint">
+                  Las voces de Microsoft (Jorge, Gonzalo…) necesitan internet y no usan claves.
+                  Piper y Windows funcionan sin conexión como respaldo automático.
+                </p>
               </section>
 
               <section className="settings-card">

@@ -277,6 +277,10 @@ function piperScriptPath(): string {
   return path.resolve(__dirname, "..", "scripts", "tts_local.py");
 }
 
+function edgeScriptPath(): string {
+  return path.resolve(__dirname, "..", "scripts", "tts_edge.py");
+}
+
 interface PiperPending {
   resolve: () => void;
   reject: (error: Error) => void;
@@ -289,10 +293,15 @@ interface PiperResponse {
   error?: string;
 }
 
-class LocalPiperWorker {
+class LocalTtsWorker {
   private child: ChildProcessWithoutNullStreams | null = null;
   private buffer = "";
   private readonly pending = new Map<string, PiperPending>();
+
+  constructor(
+    private readonly scriptPath: string,
+    private readonly label: string,
+  ) {}
 
   private failAll(error: Error): void {
     for (const [, item] of this.pending) {
@@ -321,7 +330,7 @@ class LocalPiperWorker {
       if (!item) continue;
       this.pending.delete(key);
       clearTimeout(item.timer);
-      if (message.error) item.reject(new Error(`Voz Piper: ${message.error}`));
+      if (message.error) item.reject(new Error(`${this.label}: ${message.error}`));
       else item.resolve();
     }
   }
@@ -329,12 +338,12 @@ class LocalPiperWorker {
   private ensureChild(): void {
     if (this.child && this.child.exitCode === null && !this.child.killed) return;
     const python = voiceVenvPython();
-    const script = piperScriptPath();
+    const script = this.scriptPath;
     if (!fs.existsSync(python)) {
-      throw new Error("El entorno de voz local (Whisper/Piper) no está instalado.");
+      throw new Error("El entorno de voz local (Whisper/Piper/Edge TTS) no está instalado.");
     }
     if (!fs.existsSync(script)) {
-      throw new Error("No se encontró scripts\\tts_local.py.");
+      throw new Error(`No se encontró scripts\\${path.basename(script)}.`);
     }
     const child = spawn(python, [script, "--worker"], {
       windowsHide: true,
@@ -355,23 +364,23 @@ class LocalPiperWorker {
     });
     child.on("error", (error) => {
       if (this.child === child) this.child = null;
-      this.failAll(new Error(`No se pudo iniciar la voz Piper: ${error.message}`));
+      this.failAll(new Error(`No se pudo iniciar ${this.label}: ${error.message}`));
     });
     child.on("exit", () => {
       if (this.child === child) this.child = null;
-      this.failAll(new Error("La voz Piper se cerró inesperadamente."));
+      this.failAll(new Error(`${this.label} se cerró inesperadamente.`));
     });
   }
 
   private request(payload: Record<string, unknown>, timeoutMs: number): Promise<void> {
     this.ensureChild();
     const child = this.child;
-    if (!child) return Promise.reject(new Error("La voz Piper no está disponible."));
+    if (!child) return Promise.reject(new Error(`${this.label} no está disponible.`));
     const id = randomUUID();
     return new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error("La voz Piper tardó demasiado."));
+        reject(new Error(`${this.label} tardó demasiado.`));
       }, timeoutMs);
       this.pending.set(id, { resolve, reject, timer });
       try {
@@ -381,7 +390,7 @@ class LocalPiperWorker {
         clearTimeout(timer);
         reject(
           new Error(
-            `No se pudo enviar texto a la voz Piper: ${error instanceof Error ? error.message : String(error)}`,
+            `No se pudo enviar texto a ${this.label}: ${error instanceof Error ? error.message : String(error)}`,
           ),
         );
       }
@@ -396,8 +405,12 @@ class LocalPiperWorker {
     return this.request({ text, model: modelPath, out: outPath }, 60_000);
   }
 
+  synthesizeEdge(text: string, outPath: string, voice: string): Promise<void> {
+    return this.request({ text, voice, out: outPath }, 60_000);
+  }
+
   dispose(): void {
-    this.failAll(new Error("Voz Piper detenida."));
+    this.failAll(new Error(`${this.label} detenida.`));
     try {
       this.child?.kill();
     } catch {
@@ -407,8 +420,19 @@ class LocalPiperWorker {
   }
 }
 
-export const localPiper = new LocalPiperWorker();
-process.once("exit", () => localPiper.dispose());
+export const localPiper = new LocalTtsWorker(piperScriptPath(), "Voz Piper");
+export const localEdgeTts = new LocalTtsWorker(edgeScriptPath(), "Voz Microsoft Edge");
+process.once("exit", () => {
+  localPiper.dispose();
+  localEdgeTts.dispose();
+});
+
+const DEFAULT_LOCAL_TTS_VOICE = "es-MX-JorgeNeural";
+const DEFAULT_PIPER_VOICE = "es_MX-ald-medium";
+
+function isEdgeVoice(voice: string): boolean {
+  return /^[a-z]{2}-[A-Z]{2}-[A-Za-z0-9]+Neural$/.test(voice);
+}
 
 function piperModelPath(voice: string): string | null {
   if (!/^[A-Za-z0-9_.-]+$/.test(voice)) return null;
@@ -418,7 +442,7 @@ function piperModelPath(voice: string): string | null {
 /** Precarga el modelo Piper en segundo plano (si está instalado). */
 export function warmupLocalTts(store: Store): void {
   const voice = store.settings.local_tts_voice || "";
-  if (!voice || voice === "windows") return;
+  if (!voice || voice === "windows" || isEdgeVoice(voice)) return;
   try {
     const model = piperModelPath(voice);
     if (!model) return;
@@ -453,6 +477,24 @@ async function synthesizeWithPiper(text: string, voice: string): Promise<SpeechO
   }
 }
 
+async function synthesizeWithEdge(text: string, voice: string): Promise<SpeechOut> {
+  if (!isEdgeVoice(voice)) throw new Error("Voz de Microsoft no válida.");
+  const mp3Path = path.join(os.tmpdir(), `xarman-edge-${randomUUID()}.mp3`);
+  try {
+    await localEdgeTts.synthesizeEdge(text, mp3Path, voice);
+    if (!fs.existsSync(mp3Path)) throw new Error("La voz de Microsoft no generó audio.");
+    const bytes = fs.readFileSync(mp3Path);
+    if (bytes.length === 0) throw new Error("La voz de Microsoft devolvió audio vacío.");
+    return { audio_base64: bytes.toString("base64"), mime: "audio/mpeg" };
+  } finally {
+    try {
+      fs.unlinkSync(mp3Path);
+    } catch {
+      /* ignorar */
+    }
+  }
+}
+
 /** Dictado local sin claves usando faster-whisper (requiere audio WAV del frontend). */
 async function transcribeLocal(store: Store, raw: string): Promise<string> {
   let bytes: Buffer;
@@ -479,23 +521,50 @@ async function transcribeLocal(store: Store, raw: string): Promise<string> {
 
 /**
  * Genera voz a partir de texto:
- * - Si hay clave de OpenAI: usa su API de voz (mp3).
- * - Si no: usa la voz neuronal local Piper (español, WAV) y, si falla o se elige
- *   "windows", la voz SAPI de Windows. Sin claves ni internet.
+ * - Si hay clave de OpenAI (y no se pide una voz local de prueba): usa su API (mp3).
+ * - Si no: voz neuronal de Microsoft Edge (Jorge/Gonzalo/Álvaro…, necesita internet),
+ *   con respaldo en Piper local (español, offline) y en la voz SAPI de Windows.
  */
-export async function synthesizeSpeech(store: Store, text: string): Promise<SpeechOut> {
+export async function synthesizeSpeech(
+  store: Store,
+  text: string,
+  voiceOverride?: string,
+): Promise<SpeechOut> {
   const input = text.trim().slice(0, 4000);
   if (!input) throw new Error("No hay texto para sintetizar.");
 
   const apiKey = openaiKey(store);
-  if (!apiKey) {
-    const localVoice = store.settings.local_tts_voice || "es_MX-ald-medium";
-    if (localVoice !== "windows") {
+  const forcedLocal = typeof voiceOverride === "string" && voiceOverride.trim().length > 0;
+  if (!apiKey || forcedLocal) {
+    const localVoice =
+      (forcedLocal ? voiceOverride : store.settings.local_tts_voice)?.trim() ||
+      DEFAULT_LOCAL_TTS_VOICE;
+
+    if (localVoice === "windows") return synthesizeWithWindows(input);
+
+    if (isEdgeVoice(localVoice)) {
       try {
-        return await synthesizeWithPiper(input, localVoice);
+        return await synthesizeWithEdge(input, localVoice);
       } catch {
-        /* si Piper no está disponible, se usa la voz de Windows */
+        /* sin internet o fallo del servicio: probamos Piper local */
       }
+      try {
+        return await synthesizeWithPiper(input, DEFAULT_PIPER_VOICE);
+      } catch {
+        /* y si no, voz de Windows */
+      }
+      return synthesizeWithWindows(input);
+    }
+
+    try {
+      return await synthesizeWithPiper(input, localVoice);
+    } catch {
+      /* voz Piper no instalada: probamos Edge por defecto */
+    }
+    try {
+      return await synthesizeWithEdge(input, DEFAULT_LOCAL_TTS_VOICE);
+    } catch {
+      /* y si no, voz de Windows */
     }
     return synthesizeWithWindows(input);
   }

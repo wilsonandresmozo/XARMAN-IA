@@ -434,9 +434,13 @@ async function handleApi(
   }
 
   if (pathname === "/api/voice/speech" && method === "POST") {
-    const body = await readJson<{ text?: string }>(req);
+    const body = await readJson<{ text?: string; voice?: string }>(req);
     try {
-      const speech = await synthesizeSpeech(store, String(body.text ?? ""));
+      const speech = await synthesizeSpeech(
+        store,
+        String(body.text ?? ""),
+        typeof body.voice === "string" ? body.voice : undefined,
+      );
       sendJson(res, 200, speech);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);

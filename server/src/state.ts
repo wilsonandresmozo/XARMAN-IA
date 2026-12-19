@@ -88,7 +88,7 @@ export function defaultSettings(): AppSettings {
     wake_word: "Xarman",
     gate_model: "",
     local_stt_model: "base",
-    local_tts_voice: "es_MX-ald-medium",
+    local_tts_voice: "es-MX-JorgeNeural",
   };
 }
 
@@ -133,7 +133,7 @@ export function normalizeSettings(input: Partial<AppSettings> | null | undefined
     wake_word: (String(src.wake_word ?? base.wake_word).trim() || "Xarman").slice(0, 30),
     gate_model: String(src.gate_model ?? base.gate_model).trim().slice(0, 80),
     local_stt_model: (String(src.local_stt_model ?? base.local_stt_model).trim().toLowerCase() || "base").slice(0, 30),
-    local_tts_voice: (String(src.local_tts_voice ?? base.local_tts_voice).trim() || "es_MX-ald-medium").slice(0, 60),
+    local_tts_voice: (String(src.local_tts_voice ?? base.local_tts_voice).trim() || "es-MX-JorgeNeural").slice(0, 60),
   };
 }
 

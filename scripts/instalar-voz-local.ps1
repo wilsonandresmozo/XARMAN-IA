@@ -55,8 +55,8 @@ Write-Host 'Verificando Whisper y preparando el modelo base (se descarga una sol
 & $vpy -c "from faster_whisper import WhisperModel; WhisperModel('base', device='cpu', compute_type='int8'); print('Voz local lista')"
 if ($LASTEXITCODE -ne 0) { throw 'No se pudo preparar el modelo de Whisper.' }
 
-Write-Host 'Instalando voz neuronal local en español (Piper)...'
-& $vpy -m pip install --disable-pip-version-check --quiet piper-tts
+Write-Host 'Instalando voces neuronales (Microsoft Edge TTS + Piper)...'
+& $vpy -m pip install --disable-pip-version-check --quiet edge-tts piper-tts
 if ($LASTEXITCODE -eq 0) {
   $voiceDir = Join-Path $appData 'Xarman\voices\piper'
   New-Item -ItemType Directory -Force -Path $voiceDir | Out-Null

@@ -11,7 +11,7 @@ XARMAN es una aplicación de escritorio para Windows que conversa contigo por te
 ## Características
 
 - **HUD estilo Jarvis**: núcleo animado en canvas que reacciona al estado del asistente (en espera, escuchando, procesando, ejecutando, hablando) + consola de chat con actividad de herramientas en tiempo real.
-- **Voz bidireccional sin claves obligatorias**: dictado **push-to-talk** (mantén pulsado el micrófono o `Ctrl+Espacio`) y modo **manos libres** con detección de voz (VAD). En manos libres XARMAN **solo obedece si lo llamas por su nombre** («Xarman, …»); tras responder abre una ventana de conversación donde un clasificador semántico sin herramientas decide entre ejecutar (`SI`), ignorar en silencio (`NO`) o preguntarte *«¿Te refieres a mí, señor?»* (`DUDA`). Con clave de OpenAI usa STT/TTS premium; sin ella dicta con **Whisper local** (faster-whisper) y habla con la voz neuronal **Piper en español** (`es_MX-ald-medium`, masculina) o con la voz SAPI de Windows si se elige.
+- **Voz bidireccional sin claves obligatorias**: dictado **push-to-talk** (mantén pulsado el micrófono o `Ctrl+Espacio`) y modo **manos libres** con detección de voz (VAD). En manos libres XARMAN **solo obedece si lo llamas por su nombre** («Xarman, …»); tras responder abre una ventana de conversación donde un clasificador semántico sin herramientas decide entre ejecutar (`SI`), ignorar en silencio (`NO`) o preguntarte *«¿Te refieres a mí, señor?»* (`DUDA`). Con clave de OpenAI usa STT/TTS premium; sin ella dicta con **Whisper local** (faster-whisper) y habla con **voces neuronales de Microsoft** (`es-MX-JorgeNeural` por defecto, más Gonzalo, Álvaro…), con respaldo automático en la voz local **Piper** (`es_MX-ald-medium`) y en la voz SAPI de Windows. En Ajustes → Voz hay botón **Probar voz** para escuchar antes de guardar.
 - **Agente autónomo real**: bucle de *tool calling* (`planificar → ejecutar → observar → responder`) con modelo configurable, límite de pasos y manejo de errores.
 - **Multi-proveedor compatible OpenAI**: OpenAI, OpenCode Go (suscripción mensual), OpenCode Zen (modelos gratuitos y de pago) o cualquier endpoint propio (Ollama, LM Studio, OpenRouter…).
 - **Híbrido con OpenCode**: herramienta `delegate_to_opencode` para delegar tareas largas de programación/edición al CLI de OpenCode si está instalado.
@@ -101,7 +101,7 @@ flowchart LR
 | Backend local | Node.js 20+, HTTP nativo, SSE, `fetch` |
 | Ventana de escritorio | Microsoft Edge en modo app (`--app`), sin barra de direcciones |
 | Secretos | Windows DPAPI (`System.Security.Cryptography.ProtectedData`, CurrentUser) |
-| Voz | OpenAI Audio (opcional) · Whisper local con faster-whisper (Python) · TTS local de Edge/Windows |
+| Voz | OpenAI Audio (opcional) · Whisper local (faster-whisper) · TTS neuronal Microsoft Edge (`edge-tts`) · Piper local · Windows SAPI |
 | Modelos de chat | OpenAI, OpenCode Zen o endpoint compatible OpenAI |
 | Pruebas | Prueba E2E con LLM simulado + verificación de herramientas |
 
