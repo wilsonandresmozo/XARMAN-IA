@@ -12,6 +12,7 @@ XARMAN es una aplicación de escritorio para Windows que conversa contigo por te
 
 - **HUD estilo Jarvis**: núcleo animado en canvas que reacciona al estado del asistente (en espera, escuchando, procesando, ejecutando, hablando) + consola de chat con actividad de herramientas en tiempo real. La animación ocupa ~61 % de la ventana (chat compacto) y hay un **orbe 3D flotante** (ventana transparente sin bordes ni barra de título: solo se ve la esfera animada, abajo a la derecha) que **aparece automáticamente cuando la ventana principal de XARMAN deja de estar en primer plano** (minimizada o al cambiar a otra app como YouTube o Steam) y se oculta al volver a XARMAN; refleja en vivo el estado del asistente con colores y energía, al hacer clic en él se restaura la ventana principal y con clic derecho aparece un menú para «Abrir XARMAN» u «Ocultar orbe».
 - **Voz bidireccional sin claves obligatorias**: dictado **push-to-talk** (mantén pulsado el micrófono o `Ctrl+Espacio`) y modo **manos libres** con detección de voz (VAD). En manos libres XARMAN **solo obedece si lo llamas por su nombre** («Xarman, …»); tras responder abre una ventana de conversación donde un clasificador semántico sin herramientas decide entre ejecutar (`SI`), ignorar en silencio (`NO`) o preguntarte *«¿Te refieres a mí, señor?»* (`DUDA`). Con clave de OpenAI usa STT/TTS premium; sin ella dicta con **Whisper local** (faster-whisper) y habla con **voces neuronales de Microsoft** (`es-MX-JorgeNeural` por defecto, más Gonzalo, Álvaro…), con respaldo automático en la voz local **Piper** (`es_MX-ald-medium`) y en la voz SAPI de Windows. En Ajustes → Voz hay botón **Probar voz** para escuchar antes de guardar. XARMAN sigue escuchando mientras habla o ejecuta tareas sin cortarse de inmediato: si oye una voz de fondo (TV, otra persona) sigue con lo suyo, y si la frase va dirigida a él se detiene para atenderte, corregirlo o recibir otra orden (o decir «detente»); al llamarlo solo por su nombre responde «¿Sí, señor?» y queda listo para captar la orden; y al recibir una orden confirma al instante («Entendido, señor. Abriendo…») con avisos de progreso si la tarea tarda.
+- **Identificación de voz local (huella de voz)**: en Ajustes → Voz registras tu voz con 3 frases (modelo CAM++ ONNX de 27 MB, 100 % local sin internet). Con **«Obedecer solo a mi voz»** activo, en manos libres XARMAN verifica cada frase contra tu huella y solo obedece (y solo se deja interrumpir) por tu voz: la TV o tu esposa se ignoran en silencio, incluso si dicen «Xarman». El micrófono manual (botón o `Ctrl+Espacio`) siempre funciona. La huella es un vector matemático (no se guarda audio) y se puede probar o borrar desde Ajustes.
 - **Agente autónomo real**: bucle de *tool calling* (`planificar → ejecutar → observar → responder`) con modelo configurable, límite de pasos y manejo de errores.
 - **Control total de ventanas y pantalla**: lista y enfoca cualquier ventana (incluidas varias ventanas del mismo navegador como Brave), las minimiza/maximiza/restaura/cierra/mueve, cambia entre ventanas, lee la interfaz con **UI Automation** (`inspect_window`) o el texto visible con **OCR de Windows** (`read_screen`) y actúa con **ratón y teclado reales** (`mouse_action`, `keyboard_action`): hacer clic en un video de YouTube, abrir la biblioteca de Steam, escribir en cualquier app o usar atajos de teclado. Un **agente de escritorio persistente** mantiene UI Automation/OCR cargados para responder en milisegundos.
 - **Multi-proveedor compatible OpenAI**: OpenAI, OpenCode Go (suscripción mensual), OpenCode Zen (modelos gratuitos y de pago) o cualquier endpoint propio (Ollama, LM Studio, OpenRouter…).
@@ -166,6 +167,14 @@ Variables de entorno opcionales: `XARMAN_PORT` (por defecto `4765`), `XARMAN_DAT
 - Las frases ignoradas se descartan localmente: no se envían a OpenCode ni se guardan en el historial.
 - Pulsar el micrófono o `Ctrl+Espacio` implica intención directa y no exige palabra de activación.
 
+### Identificación de voz (Ajustes → Voz)
+
+- **Registrar mi voz**: graba 3 frases cortas (se muestran en pantalla; cada muestra dura entre ~1 y 8 s y se detiene sola). Se calcula tu huella promedia y se activa automáticamente «Obedecer solo a mi voz».
+- **Probar identificación**: graba una frase y muestra el porcentaje de similitud con tu huella. Sirve para calibrar el deslizador de **similitud mínima** (55 % por defecto; más alto = más estricto).
+- **Qué hace**: en manos libres, cada frase se transcribe y se verifica **en paralelo** contra tu huella (unos 30–100 ms). Si la voz no es la tuya, se ignora en silencio: no ejecuta órdenes, no interrumpe a XARMAN y no activa la ventana de seguimiento. Si la voz es la tuya, sigue el flujo normal (palabra de activación, ventana de conversación, interrupción).
+- **Privacidad**: modelo ONNX CAM++ (`%APPDATA%\Xarman\models\speaker\campplus_zh_en.onnx`, se descarga una vez) ejecutado con `onnxruntime` en el entorno de voz local. La huella es un vector normalizado de 192 números en `voiceprint.json`; no se guarda ningún audio. Se puede borrar con el botón de papelera.
+- El micrófono manual (botón o `Ctrl+Espacio`) no aplica el filtro de voz, para que siempre puedas dar una orden puntual aunque estés afónico o con ruido.
+
 ### OpenCode híbrido (opcional)
 
 Si instalas el CLI de OpenCode y lo tienes en el `PATH`, Xarman puede delegarle tareas largas (crear una app, refactorizar un proyecto…) mediante `delegate_to_opencode`. El comando se configura en **Ajustes → Agente y seguridad**.
@@ -181,6 +190,8 @@ Todo se guarda en `%APPDATA%\Xarman`:
 | `memory.json` | Hechos recordados sobre el usuario. |
 | `history.json` | Últimos turnos de conversación para continuar el contexto. |
 | `audit.jsonl` | Registro de auditoría de cada herramienta ejecutada. |
+| `voiceprint.json` | Huella de voz del dueño (vector normalizado de 192 números; sin audio). |
+| `models\speaker\campplus_zh_en.onnx` | Modelo local de identificación de voz (27 MB, solo se descarga al registrar). |
 
 ---
 

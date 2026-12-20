@@ -15,6 +15,15 @@ import {
   type PermissionDecision,
 } from "./events";
 import {
+  deleteVoiceprint,
+  enrollSpeaker,
+  ensureSpeakerModel,
+  localSpeaker,
+  speakerStatus,
+  verifySpeaker,
+  warmupSpeaker,
+} from "./speaker";
+import {
   APP_VERSION,
   keyNameFor,
   normalizeSettings,
@@ -561,14 +570,17 @@ async function handleApi(
       secrets: store.secrets.status(),
       providers: providerPresets(),
       app_version: APP_VERSION,
+      speaker: speakerStatus(store),
     });
     return;
   }
 
   if (pathname === "/api/settings" && method === "POST") {
     const body = await readJson<Partial<AppSettings>>(req);
+    const wasSpeakerOn = store.settings.speaker_id_enabled;
     store.settings = normalizeSettings(body);
     store.saveSettings();
+    if (!wasSpeakerOn && store.settings.speaker_id_enabled) warmupSpeaker(store);
     sendJson(res, 200, store.settings);
     return;
   }
@@ -777,6 +789,54 @@ async function handleApi(
     return;
   }
 
+  if (pathname === "/api/voice/speaker" && method === "GET") {
+    sendJson(res, 200, { speaker: speakerStatus(store) });
+    return;
+  }
+
+  if (pathname === "/api/voice/speaker" && method === "DELETE") {
+    sendJson(res, 200, { speaker: deleteVoiceprint(store) });
+    return;
+  }
+
+  if (pathname === "/api/voice/speaker/enroll" && method === "POST") {
+    const body = await readJson<{ samples?: string[] }>(req, 24_000_000);
+    try {
+      const speaker = await enrollSpeaker(
+        store,
+        Array.isArray(body.samples) ? body.samples.map((s) => String(s)) : [],
+      );
+      sendJson(res, 200, { speaker });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      sendJson(res, 400, { error: message });
+    }
+    return;
+  }
+
+  if (pathname === "/api/voice/speaker/verify" && method === "POST") {
+    const body = await readJson<{ audioBase64?: string }>(req, 24_000_000);
+    try {
+      const check = await verifySpeaker(store, String(body.audioBase64 ?? ""));
+      sendJson(res, 200, check);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      sendJson(res, 400, { error: message });
+    }
+    return;
+  }
+
+  if (pathname === "/api/voice/speaker/model" && method === "POST") {
+    try {
+      await ensureSpeakerModel();
+      sendJson(res, 200, { speaker: speakerStatus(store) });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      sendJson(res, 400, { error: message });
+    }
+    return;
+  }
+
   sendJson(res, 404, { error: "Ruta no encontrada." });
 }
 
@@ -848,6 +908,7 @@ server.listen(PORT, HOST, () => {
   console.log(`[Xarman] Servidor local listo en http://${HOST}:${PORT}`);
   warmupLocalWhisper(store.settings.local_stt_model || "base");
   warmupLocalTts(store);
+  warmupSpeaker(store);
   // Deja listo el agente de escritorio persistente (ventanas, UIA, OCR, ratón/teclado).
   warmupDesktopAgent();
   if (!NO_OPEN) {
@@ -876,6 +937,11 @@ server.listen(PORT, HOST, () => {
 
 function shutdown(): void {
   cancelShutdownTimer();
+  try {
+    localSpeaker.dispose();
+  } catch {
+    /* ignorar */
+  }
   try {
     disposeDesktopAgent();
   } catch {

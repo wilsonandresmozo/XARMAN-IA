@@ -55,6 +55,25 @@ Write-Host 'Verificando Whisper y preparando el modelo base (se descarga una sol
 & $vpy -c "from faster_whisper import WhisperModel; WhisperModel('base', device='cpu', compute_type='int8'); print('Voz local lista')"
 if ($LASTEXITCODE -ne 0) { throw 'No se pudo preparar el modelo de Whisper.' }
 
+Write-Host 'Instalando identificacion de voz local (huella de voz con ONNX Runtime)...'
+& $vpy -m pip install --disable-pip-version-check --quiet onnxruntime
+if ($LASTEXITCODE -ne 0) {
+  Write-Host '[AVISO] No se pudo instalar onnxruntime; la huella de voz no estara disponible.'
+} else {
+  $speakerModel = Join-Path $appData 'Xarman\models\speaker\campplus_zh_en.onnx'
+  $speakerUrl = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx'
+  try {
+    if (-not (Test-Path $speakerModel) -or (Get-Item $speakerModel).Length -lt 5000000) {
+      New-Item -ItemType Directory -Force -Path (Split-Path $speakerModel) | Out-Null
+      Write-Host 'Descargando modelo de identificacion de voz (27 MB)...'
+      Invoke-WebRequest $speakerUrl -OutFile $speakerModel -UseBasicParsing -TimeoutSec 300
+    }
+    Write-Host 'Identificacion de voz lista (modelo CAM++ local).'
+  } catch {
+    Write-Host "[AVISO] No se pudo descargar el modelo de voz: $($_.Exception.Message). Se descargara al registrar tu voz en Ajustes."
+  }
+}
+
 Write-Host 'Instalando voces neuronales (Microsoft Edge TTS + Piper)...'
 & $vpy -m pip install --disable-pip-version-check --quiet edge-tts piper-tts
 if ($LASTEXITCODE -eq 0) {

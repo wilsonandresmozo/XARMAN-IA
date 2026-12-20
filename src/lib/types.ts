@@ -19,6 +19,25 @@ export interface AppSettings {
   permission_mode: "ask" | "auto_sensitive" | "autonomous";
   local_stt_model: string;
   local_tts_voice: string;
+  speaker_id_enabled: boolean;
+  speaker_threshold: number;
+}
+
+export interface SpeakerStatus {
+  enrolled: boolean;
+  model_ready: boolean;
+  samples: number;
+  updated_at: string;
+  threshold: number;
+  enabled: boolean;
+}
+
+export interface SpeakerCheck {
+  available: boolean;
+  matched?: boolean;
+  similarity?: number;
+  duration?: number;
+  threshold?: number;
 }
 
 export interface ProviderPreset {
@@ -43,6 +62,7 @@ export interface SettingsView {
   secrets: SecretStatus;
   providers: ProviderPreset[];
   app_version: string;
+  speaker: SpeakerStatus;
 }
 
 export interface ChatReply {

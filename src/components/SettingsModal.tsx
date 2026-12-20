@@ -3,18 +3,22 @@ import {
   Brain,
   Check,
   Cpu,
+  Fingerprint,
   KeyRound,
   Loader2,
+  Mic,
   RefreshCw,
   Save,
   ShieldCheck,
   Sparkles,
+  Square,
   Trash2,
   Volume2,
   X,
 } from "lucide-react";
 import { api, errorMessage } from "../lib/api";
-import { playAudioBase64, type PlaybackHandle } from "../lib/audio";
+import { blobToBase64, playAudioBase64, type PlaybackHandle } from "../lib/audio";
+import { VoiceCapture } from "../lib/voiceCapture";
 import type {
   AppSettings,
   AuditEntry,
@@ -33,6 +37,12 @@ interface Props {
   onRefresh: () => Promise<void>;
   onToast: (message: string) => void;
 }
+
+const SPEAKER_PHRASES = [
+  "Hola Xarman, soy yo. Abre el navegador, por favor.",
+  "Pon música en YouTube y dime qué hora es.",
+  "Revisa qué ventanas tengo abiertas en este momento.",
+];
 
 const VOICES: Array<{ id: string; label: string }> = [
   { id: "onyx", label: "Onyx — masculina, profunda (recomendada)" },
@@ -78,6 +88,23 @@ export default function SettingsModal({
   const previewAudioRef = useRef<PlaybackHandle | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
 
+  // Identificación de voz (huella local)
+  const [speakerBusy, setSpeakerBusy] = useState(false);
+  const [speakerError, setSpeakerError] = useState<string | null>(null);
+  const [enrolling, setEnrolling] = useState(false);
+  const [enrollSamples, setEnrollSamples] = useState<string[]>([]);
+  const [sampleRecording, setSampleRecording] = useState<"enroll" | "test" | null>(null);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const [testResult, setTestResult] = useState<{
+    matched: boolean;
+    similarity: number;
+  } | null>(null);
+  const enrollSamplesRef = useRef<string[]>([]);
+  const sampleRecordingRef = useRef<"enroll" | "test" | null>(null);
+  const speakerCaptureRef = useRef<VoiceCapture | null>(null);
+  const speakerTimerRef = useRef<number | null>(null);
+  const speakerAutoStopRef = useRef<number | null>(null);
+
   useEffect(() => {
     if (!open) {
       previewAudioRef.current?.stop();
@@ -92,6 +119,173 @@ export default function SettingsModal({
     },
     [],
   );
+
+  // Limpia cualquier grabación de voz al cerrar el modal o cambiar de pestaña.
+  useEffect(() => {
+    return () => {
+      if (speakerTimerRef.current) window.clearInterval(speakerTimerRef.current);
+      if (speakerAutoStopRef.current) window.clearTimeout(speakerAutoStopRef.current);
+      speakerTimerRef.current = null;
+      speakerAutoStopRef.current = null;
+      sampleRecordingRef.current = null;
+      const cap = speakerCaptureRef.current;
+      speakerCaptureRef.current = null;
+      if (cap) void cap.close();
+      setSampleRecording(null);
+      setRecordSeconds(0);
+    };
+  }, [open, tab]);
+
+  function clearSpeakerTimers() {
+    if (speakerTimerRef.current) window.clearInterval(speakerTimerRef.current);
+    if (speakerAutoStopRef.current) window.clearTimeout(speakerAutoStopRef.current);
+    speakerTimerRef.current = null;
+    speakerAutoStopRef.current = null;
+  }
+
+  async function startSampleRecording(mode: "enroll" | "test") {
+    if (speakerBusy || sampleRecordingRef.current) return;
+    setSpeakerError(null);
+    setTestResult(null);
+    try {
+      const capture = new VoiceCapture();
+      await capture.ensureStarted();
+      speakerCaptureRef.current = capture;
+      capture.startManual();
+      sampleRecordingRef.current = mode;
+      setSampleRecording(mode);
+      setRecordSeconds(0);
+      clearSpeakerTimers();
+      speakerTimerRef.current = window.setInterval(() => setRecordSeconds((s) => s + 1), 1000);
+      speakerAutoStopRef.current = window.setTimeout(() => {
+        void finishSampleRecording();
+      }, 8000);
+    } catch {
+      const cap = speakerCaptureRef.current;
+      speakerCaptureRef.current = null;
+      if (cap) void cap.close();
+      setSpeakerError(
+        "No se pudo acceder al micrófono. Revisa los permisos de micrófono en Edge/Windows.",
+      );
+    }
+  }
+
+  async function finishSampleRecording() {
+    const mode = sampleRecordingRef.current;
+    if (!mode) return;
+    sampleRecordingRef.current = null;
+    setSampleRecording(null);
+    clearSpeakerTimers();
+    const capture = speakerCaptureRef.current;
+    speakerCaptureRef.current = null;
+    if (!capture) return;
+    const wav = capture.stopManual();
+    void capture.close();
+    if (!wav) {
+      setSpeakerError("La grabación fue demasiado corta. Inténtalo de nuevo.");
+      return;
+    }
+    const seconds = (wav.size - 44) / 2 / 16000;
+    if (seconds < 0.7) {
+      setSpeakerError("La muestra es muy corta. Habla al menos un segundo claro.");
+      return;
+    }
+    setSpeakerBusy(true);
+    try {
+      const base64 = await blobToBase64(wav);
+      if (mode === "test") {
+        const check = await api.verifySpeaker(base64);
+        if (!check.available) {
+          setSpeakerError(
+            "Activa «Obedecer solo a mi voz» y pulsa Guardar ajustes antes de probar la identificación.",
+          );
+        } else {
+          setTestResult({
+            matched: check.matched === true,
+            similarity: Number(check.similarity ?? 0),
+          });
+        }
+      } else {
+        const next = [...enrollSamplesRef.current, base64];
+        enrollSamplesRef.current = next;
+        setEnrollSamples(next);
+        setSpeakerBusy(false);
+        if (next.length >= SPEAKER_PHRASES.length) {
+          await submitEnrollment(next);
+        }
+        return;
+      }
+    } catch (e) {
+      setSpeakerError(errorMessage(e));
+    } finally {
+      setSpeakerBusy(false);
+    }
+  }
+
+  async function submitEnrollment(samples: string[]) {
+    setSpeakerBusy(true);
+    setSpeakerError(null);
+    try {
+      const { speaker } = await api.enrollSpeaker(samples);
+      if (!speaker.enrolled) throw new Error("No se pudo guardar la huella de voz.");
+      enrollSamplesRef.current = [];
+      setEnrollSamples([]);
+      setEnrolling(false);
+      await onRefresh();
+      onToast("Huella de voz registrada. XARMAN solo obedecerá a tu voz ✓");
+    } catch (e) {
+      setSpeakerError(errorMessage(e));
+    } finally {
+      setSpeakerBusy(false);
+    }
+  }
+
+  function startEnrollment() {
+    setSpeakerError(null);
+    setTestResult(null);
+    enrollSamplesRef.current = [];
+    setEnrollSamples([]);
+    setEnrolling(true);
+  }
+
+  function cancelEnrollment() {
+    if (sampleRecordingRef.current === "enroll") {
+      sampleRecordingRef.current = null;
+      setSampleRecording(null);
+      clearSpeakerTimers();
+      const cap = speakerCaptureRef.current;
+      speakerCaptureRef.current = null;
+      if (cap) {
+        cap.stopManual();
+        void cap.close();
+      }
+    }
+    enrollSamplesRef.current = [];
+    setEnrollSamples([]);
+    setEnrolling(false);
+    setSpeakerError(null);
+  }
+
+  async function handleDeleteSpeaker() {
+    if (!window.confirm("¿Borrar tu huella de voz? XARMAN dejará de verificar quién habla.")) {
+      return;
+    }
+    setSpeakerBusy(true);
+    setSpeakerError(null);
+    try {
+      await api.deleteSpeaker();
+      setEnrolling(false);
+      setTestResult(null);
+      enrollSamplesRef.current = [];
+      setEnrollSamples([]);
+      await onRefresh();
+      onToast("Huella de voz eliminada.");
+    } catch (e) {
+      setSpeakerError(errorMessage(e));
+    } finally {
+      setSpeakerBusy(false);
+    }
+  }
 
   async function handlePreviewVoice() {
     previewAudioRef.current?.stop();
@@ -117,6 +311,13 @@ export default function SettingsModal({
       setDraft(view.settings);
       setTab(initialTab);
       setKeyInputs({ openai: "", opencode_go: "", opencode: "", custom: "" });
+      setEnrolling(false);
+      setEnrollSamples([]);
+      enrollSamplesRef.current = [];
+      setSampleRecording(null);
+      setRecordSeconds(0);
+      setSpeakerError(null);
+      setTestResult(null);
     }
   }, [open, initialTab, view.settings]);
 
@@ -506,6 +707,222 @@ export default function SettingsModal({
                   Las voces de Microsoft (Jorge, Gonzalo…) necesitan internet y no usan claves.
                   Piper y Windows funcionan sin conexión como respaldo automático.
                 </p>
+              </section>
+
+              <section className="settings-card">
+                <div className="card-title">
+                  <Fingerprint size={16} /> Identificación de voz (solo tú)
+                </div>
+                <div className="secret-meta">
+                  <span className="secret-name">Huella de voz local</span>
+                  <span className={`status-pill ${view.speaker.enrolled ? "ok" : "off"}`}>
+                    {view.speaker.enrolled
+                      ? `Registrada (${view.speaker.samples} muestras)`
+                      : "Sin registrar"}
+                  </span>
+                </div>
+                <label className="toggle-row">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(view.speaker.enrolled && draft.speaker_id_enabled)}
+                    disabled={!view.speaker.enrolled || speakerBusy}
+                    onChange={(e) =>
+                      setDraft({ ...draft, speaker_id_enabled: e.target.checked })
+                    }
+                  />
+                  <span>
+                    <strong>Obedecer solo a mi voz</strong>
+                    <small>
+                      En manos libres XARMAN compara cada frase con tu huella de voz. La TV o tu
+                      esposa se ignoran en silencio, aunque digan «{draft.wake_word || "Xarman"}».
+                      El micrófono manual (botón o Ctrl+Espacio) sigue funcionando siempre.
+                    </small>
+                  </span>
+                </label>
+                {view.speaker.enrolled && (
+                  <label className="field">
+                    <span>
+                      Similitud mínima para aceptar tu voz:{" "}
+                      {Math.round((draft.speaker_threshold ?? 0.55) * 100)} %
+                    </span>
+                    <input
+                      type="range"
+                      min={0.35}
+                      max={0.8}
+                      step={0.01}
+                      value={draft.speaker_threshold ?? 0.55}
+                      onChange={(e) =>
+                        setDraft({ ...draft, speaker_threshold: Number(e.target.value) })
+                      }
+                    />
+                  </label>
+                )}
+                <p className="card-hint">
+                  100 % local, sin internet: modelo CAM++ (27 MB) con ONNX Runtime. Más alto = más
+                  estricto (puede pedirte repetir frases cortas); 55 % es un buen equilibrio.
+                  Recuerda pulsar «Guardar ajustes» si cambias el interruptor o la similitud.
+                </p>
+
+                {!enrolling && (
+                  <div className="field-row" style={{ alignItems: "center" }}>
+                    {!view.speaker.enrolled ? (
+                      <button
+                        type="button"
+                        className="btn small primary"
+                        disabled={speakerBusy}
+                        onClick={startEnrollment}
+                      >
+                        <Mic size={14} /> Registrar mi voz
+                      </button>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          className={`btn small ${sampleRecording === "test" ? "danger" : "secondary"}`}
+                          disabled={
+                            speakerBusy ||
+                            (Boolean(sampleRecording) && sampleRecording !== "test")
+                          }
+                          onClick={() =>
+                            sampleRecording === "test"
+                              ? void finishSampleRecording()
+                              : void startSampleRecording("test")
+                          }
+                        >
+                          {sampleRecording === "test" ? (
+                            <>
+                              <Square size={14} /> Detener prueba ({recordSeconds} s)
+                            </>
+                          ) : (
+                            <>
+                              <Mic size={14} /> Probar identificación
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn small ghost"
+                          disabled={speakerBusy || Boolean(sampleRecording)}
+                          onClick={startEnrollment}
+                        >
+                          Volver a registrar
+                        </button>
+                        <button
+                          type="button"
+                          className="btn small ghost danger-text"
+                          disabled={speakerBusy || Boolean(sampleRecording)}
+                          onClick={() => void handleDeleteSpeaker()}
+                          title="Borrar huella de voz"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {enrolling && (
+                  <div className="secret-row">
+                    <div className="secret-meta">
+                      <span className="secret-name">
+                        Registrar mi voz · muestra{" "}
+                        {Math.min(enrollSamples.length + 1, SPEAKER_PHRASES.length)} de{" "}
+                        {SPEAKER_PHRASES.length}
+                      </span>
+                      <span className="status-pill off">
+                        {enrollSamples.length}/{SPEAKER_PHRASES.length}
+                      </span>
+                    </div>
+                    <p className="card-hint">
+                      {enrollSamples.length >= SPEAKER_PHRASES.length
+                        ? "Las 3 muestras están listas. Reintenta guardarlas o grábala de nuevo."
+                        : `Lee en voz alta, con tu tono normal: «${SPEAKER_PHRASES[enrollSamples.length]}»`}
+                    </p>
+                    <div className="field-row" style={{ alignItems: "center" }}>
+                      {enrollSamples.length < SPEAKER_PHRASES.length ? (
+                        <button
+                          type="button"
+                          className={`btn small ${sampleRecording === "enroll" ? "danger" : "primary"}`}
+                          disabled={
+                            speakerBusy ||
+                            (Boolean(sampleRecording) && sampleRecording !== "enroll")
+                          }
+                          onClick={() =>
+                            sampleRecording === "enroll"
+                              ? void finishSampleRecording()
+                              : void startSampleRecording("enroll")
+                          }
+                        >
+                          {sampleRecording === "enroll" ? (
+                            <>
+                              <Square size={14} /> Detener ({recordSeconds} s)
+                            </>
+                          ) : (
+                            <>
+                              <Mic size={14} /> Grabar muestra {enrollSamples.length + 1}
+                            </>
+                          )}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn small primary"
+                          disabled={speakerBusy}
+                          onClick={() => void submitEnrollment(enrollSamplesRef.current)}
+                        >
+                          {speakerBusy ? (
+                            <Loader2 size={14} className="spin" />
+                          ) : (
+                            <Save size={14} />
+                          )}{" "}
+                          Reintentar guardar
+                        </button>
+                      )}
+                      {enrollSamples.length > 0 && !speakerBusy && !sampleRecording && (
+                        <button
+                          type="button"
+                          className="btn small ghost"
+                          onClick={() => {
+                            enrollSamplesRef.current = [];
+                            setEnrollSamples([]);
+                            setSpeakerError(null);
+                          }}
+                        >
+                          Grabar de nuevo
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="btn small ghost"
+                        disabled={speakerBusy}
+                        onClick={cancelEnrollment}
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                    {speakerBusy && (
+                      <p className="card-hint">
+                        <Loader2 size={12} className="spin" /> Creando tu huella de voz… (si falta
+                        el modelo se descarga una sola vez, 27 MB)
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {testResult && (
+                  <p className={`card-hint ${testResult.matched ? "speaker-ok" : "speaker-bad"}`}>
+                    {testResult.matched
+                      ? `✓ Coincide contigo: similitud ${Math.round(testResult.similarity * 100)} %.`
+                      : `✗ No coincide con tu voz: similitud ${Math.round(testResult.similarity * 100)} %. Prueba a bajar un poco la similitud mínima o vuelve a registrar tu voz.`}
+                  </p>
+                )}
+                {speakerError && <p className="card-hint speaker-bad">{speakerError}</p>}
+                {!view.speaker.model_ready && !enrolling && (
+                  <p className="card-hint">
+                    El modelo de voz (27 MB) se descargará automáticamente la primera vez que
+                    registres tu voz.
+                  </p>
+                )}
               </section>
 
               <section className="settings-card">

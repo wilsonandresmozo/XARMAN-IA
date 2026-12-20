@@ -33,6 +33,19 @@ export interface AppSettings {
   local_stt_model: string;
   /// Voz local para hablar sin OpenAI: es_MX-ald-medium (Piper) | windows (SAPI)
   local_tts_voice: string;
+  /// Verificación de voz: solo obedecer al dueño registrado (huella de voz local)
+  speaker_id_enabled: boolean;
+  /// Similitud mínima (0.35–0.85) para considerar que la voz es la del dueño
+  speaker_threshold: number;
+}
+
+export interface SpeakerStatus {
+  enrolled: boolean;
+  model_ready: boolean;
+  samples: number;
+  updated_at: string;
+  threshold: number;
+  enabled: boolean;
 }
 
 export interface ProviderPreset {
@@ -57,6 +70,7 @@ export interface SettingsView {
   secrets: SecretStatus;
   providers: ProviderPreset[];
   app_version: string;
+  speaker: SpeakerStatus;
 }
 
 export interface MemoryData {
@@ -95,6 +109,8 @@ export function defaultSettings(): AppSettings {
     permission_mode: "autonomous",
     local_stt_model: "base",
     local_tts_voice: "es-MX-JorgeNeural",
+    speaker_id_enabled: false,
+    speaker_threshold: 0.55,
   };
 }
 
@@ -129,6 +145,10 @@ export function normalizeSettings(input: Partial<AppSettings> | null | undefined
   const wakeWaitSeconds = Number.isFinite(wakeWaitRaw)
     ? Math.min(30, Math.max(2, Math.round(wakeWaitRaw)))
     : base.wake_wait_seconds;
+  const thresholdRaw = Number(src.speaker_threshold ?? base.speaker_threshold);
+  const speakerThreshold = Number.isFinite(thresholdRaw)
+    ? Math.min(0.85, Math.max(0.35, Math.round(thresholdRaw * 100) / 100))
+    : base.speaker_threshold;
   return {
     provider: safeProvider,
     model: String(src.model ?? base.model).trim().slice(0, 120),
@@ -151,6 +171,8 @@ export function normalizeSettings(input: Partial<AppSettings> | null | undefined
     permission_mode: permissionMode,
     local_stt_model: (String(src.local_stt_model ?? base.local_stt_model).trim().toLowerCase() || "base").slice(0, 30),
     local_tts_voice: (String(src.local_tts_voice ?? base.local_tts_voice).trim() || "es-MX-JorgeNeural").slice(0, 60),
+    speaker_id_enabled: src.speaker_id_enabled === true,
+    speaker_threshold: speakerThreshold,
   };
 }
 

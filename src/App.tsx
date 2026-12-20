@@ -48,6 +48,7 @@ import type {
   PermissionDecision,
   PermissionRequest,
   SettingsView,
+  SpeakerCheck,
   ToolActivity,
 } from "./lib/types";
 
@@ -879,11 +880,37 @@ export default function App() {
     return captureRef.current;
   }, []);
 
-  const transcribeWav = useCallback(async (wav: Blob): Promise<string> => {
-    const base64 = await blobToBase64(wav);
-    const { text } = await api.transcribeAudio(base64, "audio/wav");
-    return text.trim();
+  /** ¿Está activa la verificación de voz (huella registrada + modelo listo)? */
+  const speakerGateActive = useCallback((): boolean => {
+    const current = viewRef.current;
+    return Boolean(
+      current?.settings.speaker_id_enabled &&
+        current?.speaker?.enrolled &&
+        current?.speaker?.model_ready,
+    );
   }, []);
+
+  const analyzeWav = useCallback(
+    async (
+      wav: Blob,
+      verifySpeaker: boolean,
+    ): Promise<{ text: string; speaker: SpeakerCheck | null }> => {
+      const base64 = await blobToBase64(wav);
+      const [transcription, speaker] = await Promise.all([
+        api.transcribeAudio(base64, "audio/wav"),
+        verifySpeaker
+          ? api.verifySpeaker(base64).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+      return { text: (transcription.text ?? "").trim(), speaker };
+    },
+    [],
+  );
+
+  const transcribeWav = useCallback(
+    async (wav: Blob): Promise<string> => (await analyzeWav(wav, false)).text,
+    [analyzeWav],
+  );
 
   /**
    * Decide qué hacer con una frase escuchada en manos libres:
@@ -1181,7 +1208,14 @@ export default function App() {
             if (!wasBarge) setActivity("thinking");
             void (async () => {
               try {
-                const text = await transcribeWav(wav);
+                const { text, speaker } = await analyzeWav(wav, speakerGateActive());
+                if (speaker && speaker.available && speaker.matched === false) {
+                  // La voz no es la del dueño registrado (TV, otra persona…): se ignora en silencio.
+                  if (!wasBarge) {
+                    setActivity((p) => (p === "thinking" ? "idle" : p));
+                  }
+                  return;
+                }
                 if (!text) {
                   if (wasBarge) return;
                   if (awaitingCommandRef.current) {
@@ -1218,12 +1252,13 @@ export default function App() {
       captureRef.current?.stopVad();
     };
   }, [
+    analyzeWav,
     canListenVad,
     getCapture,
     processVadText,
     showToast,
     speakNotUnderstood,
-    transcribeWav,
+    speakerGateActive,
   ]);
 
   useEffect(() => {

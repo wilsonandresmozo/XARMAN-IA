@@ -1168,6 +1168,12 @@ button:disabled {
   line-height: 1.5;
   color: var(--muted);
 }
+.speaker-ok {
+  color: var(--green) !important;
+}
+.speaker-bad {
+  color: var(--red) !important;
+}
 
 .provider-options {
   display: grid;

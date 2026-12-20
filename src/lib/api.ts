@@ -9,6 +9,8 @@ import type {
   ProviderId,
   SecretStatus,
   SettingsView,
+  SpeakerCheck,
+  SpeakerStatus,
   SpeechOut,
 } from "./types";
 
@@ -109,6 +111,24 @@ export const api = {
     request<SpeechOut>("/api/voice/speech", {
       method: "POST",
       body: JSON.stringify(voice ? { text, voice } : { text }),
+    }),
+  verifySpeaker: (audioBase64: string) =>
+    request<SpeakerCheck>("/api/voice/speaker/verify", {
+      method: "POST",
+      body: JSON.stringify({ audioBase64 }),
+    }),
+  enrollSpeaker: (samples: string[]) =>
+    request<{ speaker: SpeakerStatus }>("/api/voice/speaker/enroll", {
+      method: "POST",
+      body: JSON.stringify({ samples }),
+    }),
+  deleteSpeaker: () =>
+    request<{ speaker: SpeakerStatus }>("/api/voice/speaker", {
+      method: "DELETE",
+    }),
+  downloadSpeakerModel: () =>
+    request<{ speaker: SpeakerStatus }>("/api/voice/speaker/model", {
+      method: "POST",
     }),
   pushLiveState: (payload: {
     activity: string;
