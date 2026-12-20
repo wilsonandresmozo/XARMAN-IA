@@ -2,6 +2,14 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import {
+  inspectWindowText,
+  keyboardActionText,
+  listOpenWindowsText,
+  manageWindowText,
+  mouseActionText,
+  readScreenText,
+} from "./desktop";
 import type { Store } from "./state";
 
 export type Risk = "safe" | "confirm" | "danger";
@@ -42,9 +50,153 @@ export function toolSpecs(): ToolSpec[] {
     {
       name: "list_open_windows",
       description:
-        "Lista las aplicaciones abiertas con ventana visible (proceso y título). Úsala antes de cerrar aplicaciones o cuando el usuario pregunte qué tiene abierto.",
-      parameters: { type: "OBJECT", properties: {}, required: [] },
+        "Lista las ventanas visibles del escritorio con su id, proceso, título, estado (foco, minimizada, maximizada) y posición. Si hay varias ventanas del mismo navegador (por ejemplo varias de Brave) aparecen todas por separado. Úsala antes de cambiar de ventana, inspeccionar, hacer clic o cerrar algo.",
+      parameters: {
+        type: "OBJECT",
+        properties: {
+          app: {
+            type: "STRING",
+            description: "Filtro opcional por proceso (ej. 'brave', 'steam').",
+          },
+          query: {
+            type: "STRING",
+            description: "Filtro opcional por texto en el título o proceso.",
+          },
+        },
+        required: [],
+      },
       risk: "safe",
+    },
+    {
+      name: "manage_window",
+      description:
+        "Controla ventanas abiertas. Acciones: 'focus' (traer al frente y restaurar si está minimizada), 'minimize', 'maximize', 'restore', 'close' (cierra la ventana sin matar el proceso completo), 'move' (con x, y, width, height) o 'switch_next'/'switch_previous' (cambiar a la siguiente/anterior ventana; opcionalmente limitado a un proceso en 'window'). Para elegir una ventana usa 'window' con el id de list_open_windows, el nombre del proceso (ej. 'brave', 'steam') o parte del título; si hay varias del mismo proceso usa 'index' (1 = la más reciente).",
+      parameters: {
+        type: "OBJECT",
+        properties: {
+          action: {
+            type: "STRING",
+            description:
+              "focus | minimize | maximize | restore | close | move | switch_next | switch_previous",
+          },
+          window: {
+            type: "STRING",
+            description:
+              "Id de la ventana, proceso ('brave', 'steam') o parte del título. Opcional en switch_next/switch_previous.",
+          },
+          index: {
+            type: "INTEGER",
+            description:
+              "Si hay varias ventanas que coinciden, cuál elegir (1 = la primera en orden Z; por defecto 1).",
+          },
+          x: { type: "INTEGER", description: "Solo para move: posición X en píxeles físicos." },
+          y: { type: "INTEGER", description: "Solo para move: posición Y en píxeles físicos." },
+          width: { type: "INTEGER", description: "Solo para move: ancho en píxeles." },
+          height: { type: "INTEGER", description: "Solo para move: alto en píxeles." },
+        },
+        required: ["action"],
+      },
+      risk: "confirm",
+    },
+    {
+      name: "inspect_window",
+      description:
+        "Lee la interfaz de una ventana con UI Automation: devuelve los elementos visibles (botones, enlaces, pestañas, elementos de lista, textos, campos…) con su nombre y coordenadas del centro en pantalla. Úsala para saber qué hay en una ventana antes de hacer clic (por ejemplo la lista de videos de YouTube en Brave, la biblioteca de Steam o los botones de una app). Si hay demasiados elementos, usa 'query' para filtrar por texto. Si la ventana está minimizada, primero enfócala con manage_window.",
+      parameters: {
+        type: "OBJECT",
+        properties: {
+          window: {
+            type: "STRING",
+            description:
+              "Id, proceso o parte del título de la ventana. Si se omite, usa la ventana en primer plano.",
+          },
+          index: {
+            type: "INTEGER",
+            description: "Si hay varias ventanas que coinciden, cuál inspeccionar (por defecto 1).",
+          },
+          query: {
+            type: "STRING",
+            description: "Filtro opcional: solo elementos cuyo nombre contenga este texto.",
+          },
+          max: {
+            type: "INTEGER",
+            description: "Máximo de elementos a devolver (5-200, por defecto 100).",
+          },
+        },
+        required: [],
+      },
+      risk: "safe",
+    },
+    {
+      name: "read_screen",
+      description:
+        "Lee con OCR (reconocimiento de texto de Windows) todo lo que se ve en la pantalla y devuelve cada línea de texto con sus coordenadas de centro en píxeles físicos. Úsala cuando inspect_window no muestre contenido (juegos, Steam, reproductores, imágenes), para localizar algo visible por su texto o para verificar el resultado de una acción. No necesitas tomar captura antes.",
+      parameters: {
+        type: "OBJECT",
+        properties: {
+          query: {
+            type: "STRING",
+            description: "Filtro opcional: solo líneas que contengan este texto.",
+          },
+        },
+        required: [],
+      },
+      risk: "safe",
+    },
+    {
+      name: "mouse_action",
+      description:
+        "Controla el ratón en la pantalla. Coordenadas en píxeles físicos (las mismas que devuelven inspect_window, read_screen y list_open_windows). Acciones: 'click', 'double_click', 'right_click', 'middle_click', 'move', 'scroll' (amount positivo = arriba, negativo = abajo) y 'drag' (de x,y a to_x,to_y). Antes de hacer clic, enfoca la ventana con manage_window y localiza el objetivo con inspect_window o read_screen; luego haz clic en el centro indicado. Devuelve la ventana que quedó bajo el cursor.",
+      parameters: {
+        type: "OBJECT",
+        properties: {
+          action: {
+            type: "STRING",
+            description:
+              "click | double_click | right_click | middle_click | move | scroll | drag",
+          },
+          x: { type: "INTEGER", description: "Coordenada X en píxeles físicos." },
+          y: { type: "INTEGER", description: "Coordenada Y en píxeles físicos." },
+          button: {
+            type: "STRING",
+            description: "Para click: left (por defecto), right o middle.",
+          },
+          amount: {
+            type: "INTEGER",
+            description: "Para scroll: número de muescas (positivo arriba, negativo abajo).",
+          },
+          to_x: { type: "INTEGER", description: "Para drag: X final." },
+          to_y: { type: "INTEGER", description: "Para drag: Y final." },
+          duration_ms: { type: "INTEGER", description: "Para drag: duración en ms (por defecto 500)." },
+        },
+        required: ["action"],
+      },
+      risk: "confirm",
+    },
+    {
+      name: "keyboard_action",
+      description:
+        "Envía teclado a la ventana en primer plano. action='type' con 'text' escribe texto (admite acentos y ñ); action='press' con 'keys' pulsa una tecla o combinación: enter, tab, esc, space, backspace, delete, up, down, left, right, home, end, pageup, pagedown, f1-f12, ctrl+l, ctrl+t, ctrl+w, ctrl+a, ctrl+c, ctrl+v, ctrl+f, alt+tab, alt+f4, win+d, etc. Úsala para escribir en buscadores o campos, navegar con atajos, pausar/reanudar video (space) o cerrar pestañas.",
+      parameters: {
+        type: "OBJECT",
+        properties: {
+          action: {
+            type: "STRING",
+            description: "type (escribir texto) o press (pulsar teclas/atajo).",
+          },
+          text: {
+            type: "STRING",
+            description: "Texto a escribir (solo para action='type').",
+          },
+          keys: {
+            type: "STRING",
+            description:
+              "Tecla o combinación a pulsar (solo para action='press'), por ejemplo 'enter', 'ctrl+l', 'alt+tab'.",
+          },
+        },
+        required: ["action"],
+      },
+      risk: "confirm",
     },
     {
       name: "close_application",
@@ -180,7 +332,7 @@ export function toolSpecs(): ToolSpec[] {
     {
       name: "take_screenshot",
       description:
-        "Toma una captura de la pantalla principal y la guarda en Imágenes/Xarman. Devuelve la ruta del archivo.",
+        "Toma una captura de la pantalla principal y la guarda en Imágenes/Xarman (devuelve la ruta del archivo). Para leer el texto y las coordenadas de lo que se ve en pantalla usa read_screen.",
       parameters: { type: "OBJECT", properties: {}, required: [] },
       risk: "safe",
     },
@@ -680,7 +832,17 @@ export async function executeTool(
     case "open_application":
       return toolOpenApplication(args);
     case "list_open_windows":
-      return toolListOpenWindows();
+      return toolListOpenWindows(args);
+    case "manage_window":
+      return manageWindowText(args);
+    case "inspect_window":
+      return inspectWindowText(args);
+    case "read_screen":
+      return readScreenText(args);
+    case "mouse_action":
+      return mouseActionText(args);
+    case "keyboard_action":
+      return keyboardActionText(args);
     case "close_application":
       return toolCloseApplication(args);
     case "open_url":
@@ -768,22 +930,8 @@ async function toolOpenApplication(args: Record<string, unknown>): Promise<strin
   return `Aplicación abierta: ${resolved.label}`;
 }
 
-async function toolListOpenWindows(): Promise<string> {
-  const script =
-    "[Console]::OutputEncoding=[Text.Encoding]::UTF8; " +
-    "Get-Process | Where-Object { $_.MainWindowTitle } | Sort-Object ProcessName | " +
-    "ForEach-Object { \"$($_.ProcessName) | $($_.MainWindowTitle)\" }";
-  const result = await runProcess(
-    "powershell",
-    ["-NoProfile", "-NonInteractive", "-Command", script],
-    { timeoutMs: 12_000 },
-  );
-  if (result.timedOut) throw new Error("Listar las ventanas abiertas tardó demasiado.");
-  const { text, code } = combineOutput(result);
-  if (code !== 0) {
-    throw new Error(`No se pudieron listar las ventanas: ${result.stderr.trim() || text}`);
-  }
-  return truncate(text, 4000);
+async function toolListOpenWindows(args: Record<string, unknown> = {}): Promise<string> {
+  return listOpenWindowsText(args);
 }
 
 const BROWSER_PROCESSES = [

@@ -35,6 +35,12 @@ async function main(): Promise<void> {
         schemas.includes('"type":"object"'),
       "los esquemas de herramientas usan JSON Schema en minúsculas",
     );
+    check(
+      ["manage_window", "inspect_window", "read_screen", "mouse_action", "keyboard_action"].every(
+        (name) => schemas.includes(`"name":"${name}"`),
+      ),
+      "las herramientas de control de ventanas, pantalla, ratón y teclado están registradas",
+    );
 
     const opencode = resolveApplication("opencode");
     check(
@@ -62,7 +68,48 @@ async function main(): Promise<void> {
     check(extractFirstYoutubeVideoId("sin videos aqui") === null, "play_music no inventa IDs");
 
     const windows = await executeTool(store, "list_open_windows", {});
-    check(windows.includes("|"), "list_open_windows lista ventanas (proceso | título)");
+    check(
+      windows.includes("Pantalla:") && windows.includes("|"),
+      "list_open_windows lista ventanas con pantalla, proceso y título",
+    );
+
+    let badAction = false;
+    try {
+      await executeTool(store, "manage_window", { action: "accion-invalida" });
+    } catch (error) {
+      badAction = String(error).includes("no válida");
+    }
+    check(badAction, "manage_window rechaza acciones no válidas");
+
+    let missingWindow = false;
+    try {
+      await executeTool(store, "inspect_window", { window: "ventana-inexistente-xarman-xyz" });
+    } catch (error) {
+      missingWindow = String(error).includes("No encontre");
+    }
+    check(missingWindow, "inspect_window informa cuando la ventana no existe");
+
+    let badCoords = false;
+    try {
+      await executeTool(store, "mouse_action", { action: "click", x: 999999, y: 999999 });
+    } catch (error) {
+      badCoords = String(error).includes("fuera de la pantalla");
+    }
+    check(badCoords, "mouse_action rechaza coordenadas fuera de la pantalla sin mover el ratón");
+
+    let badKeys = false;
+    try {
+      await executeTool(store, "keyboard_action", { action: "press", keys: "tecla-invalida-xyz" });
+    } catch (error) {
+      badKeys = String(error).includes("no reconocida");
+    }
+    check(badKeys, "keyboard_action rechaza combinaciones de teclas desconocidas");
+
+    const ocr = await executeTool(store, "read_screen", {});
+    check(
+      ocr.includes("OCR") && (ocr.includes("líneas") || ocr.includes("No se detectó texto")),
+      "read_screen lee el texto de la pantalla con OCR",
+    );
 
     const closed = await executeTool(store, "close_application", { name: "explorer" });
     check(
