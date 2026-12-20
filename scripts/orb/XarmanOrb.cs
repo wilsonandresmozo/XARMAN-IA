@@ -34,7 +34,7 @@ namespace XarmanOrbUI
         private volatile bool _mainConnected = true;
         private volatile bool _hasConnection = true;
         private volatile bool _hover = false;
-        private volatile bool _mainMinimized = false;
+        private volatile bool _mainBackground = false;
         private volatile bool _dismissed = false;
 
         private const string MainWindowTitle = "XARMAN \u2014 Asistente Personal";
@@ -43,15 +43,19 @@ namespace XarmanOrbUI
         [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lParam);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hWnd, StringBuilder sb, int max);
         [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hWnd);
-        [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hWnd);
+        [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
 
-        /// <summary>El orbe solo se muestra cuando la ventana principal esta minimizada.</summary>
+        /// <summary>
+        /// El orbe se muestra siempre que la ventana principal de XARMAN no este en primer plano
+        /// (minimizada, tapada por otra app o el usuario este en YouTube, Steam, etc.).
+        /// Solo se oculta cuando XARMAN IA esta en primer plano (ya se ve alli el HUD).
+        /// </summary>
         public bool ShouldShow
         {
-            get { return _pollStarted && _mainMinimized && !_dismissed; }
+            get { return _pollStarted && _mainBackground && !_dismissed; }
         }
 
-        /// <summary>Oculta el orbe hasta que la ventana principal se restaure y se vuelva a minimizar.</summary>
+        /// <summary>Oculta el orbe hasta que el usuario vuelva a XARMAN IA y salga otra vez.</summary>
         public void Dismiss()
         {
             _dismissed = true;
@@ -132,28 +136,31 @@ namespace XarmanOrbUI
             InvalidateVisual();
         }
 
-        private static bool ComputeMainMinimized()
+        private static bool ComputeMainInBackground()
         {
-            bool anyMinimized = false;
-            bool anyNormal = false;
+            IntPtr fg = GetForegroundWindow();
+            bool mainExists = false;
+            bool mainIsForeground = false;
             EnumWindows(delegate(IntPtr h, IntPtr l)
             {
                 if (!IsWindowVisible(h)) return true;
                 StringBuilder sb = new StringBuilder(256);
                 GetWindowText(h, sb, 256);
                 if (sb.ToString() != MainWindowTitle) return true;
-                if (IsIconic(h)) anyMinimized = true; else anyNormal = true;
+                mainExists = true;
+                if (h == fg) mainIsForeground = true;
                 return true;
             }, IntPtr.Zero);
-            // Minimizada de verdad solo si no hay ninguna ventana principal visible en estado normal.
-            return anyMinimized && !anyNormal;
+            // Visible si XARMAN existe pero NO esta en primer plano (minimizada o usando otra app).
+            return mainExists && !mainIsForeground;
         }
 
         private void UpdateMainWindowState()
         {
-            bool minimized = ComputeMainMinimized();
-            if (!minimized && _dismissed) _dismissed = false;
-            _mainMinimized = minimized;
+            bool inBackground = ComputeMainInBackground();
+            // Si el usuario oculto el orbe manualmente, se habilita de nuevo al volver a XARMAN.
+            if (!inBackground && _dismissed) _dismissed = false;
+            _mainBackground = inBackground;
         }
 
         private void PollOnce(object state)

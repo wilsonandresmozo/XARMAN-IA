@@ -89,7 +89,7 @@ $script:win.Add_SourceInitialized({
   } catch { }
 })
 
-# El orbe permanece oculto hasta que la ventana principal de XARMAN se minimiza.
+# El orbe permanece oculto mientras XARMAN IA este en primer plano; sale al usar otra app.
 $script:visTimer = New-Object System.Windows.Threading.DispatcherTimer
 $script:visTimer.Interval = [TimeSpan]::FromMilliseconds(150)
 $script:visTimer.Add_Tick({
