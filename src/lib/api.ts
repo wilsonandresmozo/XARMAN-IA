@@ -106,8 +106,6 @@ export const api = {
       method: "POST",
       body: JSON.stringify(voice ? { text, voice } : { text }),
     }),
-  openMiniHud: () =>
-    request<{ ok: true }>("/api/windows/mini", { method: "POST" }),
   pushLiveState: (payload: {
     activity: string;
     awaitingCommand: boolean;

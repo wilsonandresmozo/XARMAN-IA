@@ -101,12 +101,10 @@ function cancelShutdownTimer(): void {
 }
 
 function scheduleIdleShutdown(): void {
-  // Mientras el orbe flotante siga abierto, el núcleo local sigue disponible.
-  if (orbRunning()) return;
   if (shutdownTimer) return;
   shutdownTimer = setTimeout(() => {
     shutdownTimer = null;
-    if (sseClientCount() > 0 || orbRunning()) return;
+    if (sseClientCount() > 0) return;
     if (busy) {
       // Hay una tarea en curso: esperamos a que termine antes de apagar.
       scheduleIdleShutdown();

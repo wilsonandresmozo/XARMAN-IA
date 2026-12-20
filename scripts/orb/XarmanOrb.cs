@@ -1,6 +1,7 @@
 using System;
 using System.Net;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Windows;
 using System.Windows.Input;
@@ -33,6 +34,28 @@ namespace XarmanOrbUI
         private volatile bool _mainConnected = true;
         private volatile bool _hasConnection = true;
         private volatile bool _hover = false;
+        private volatile bool _mainMinimized = false;
+        private volatile bool _dismissed = false;
+
+        private const string MainWindowTitle = "XARMAN \u2014 Asistente Personal";
+
+        private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+        [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lParam);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hWnd, StringBuilder sb, int max);
+        [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hWnd);
+        [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hWnd);
+
+        /// <summary>El orbe solo se muestra cuando la ventana principal esta minimizada.</summary>
+        public bool ShouldShow
+        {
+            get { return _pollStarted && _mainMinimized && !_dismissed; }
+        }
+
+        /// <summary>Oculta el orbe hasta que la ventana principal se restaure y se vuelva a minimizar.</summary>
+        public void Dismiss()
+        {
+            _dismissed = true;
+        }
 
         private bool _testMode = false;
         private string _testKey = "idle";
@@ -109,11 +132,36 @@ namespace XarmanOrbUI
             InvalidateVisual();
         }
 
+        private static bool ComputeMainMinimized()
+        {
+            bool anyMinimized = false;
+            bool anyNormal = false;
+            EnumWindows(delegate(IntPtr h, IntPtr l)
+            {
+                if (!IsWindowVisible(h)) return true;
+                StringBuilder sb = new StringBuilder(256);
+                GetWindowText(h, sb, 256);
+                if (sb.ToString() != MainWindowTitle) return true;
+                if (IsIconic(h)) anyMinimized = true; else anyNormal = true;
+                return true;
+            }, IntPtr.Zero);
+            // Minimizada de verdad solo si no hay ninguna ventana principal visible en estado normal.
+            return anyMinimized && !anyNormal;
+        }
+
+        private void UpdateMainWindowState()
+        {
+            bool minimized = ComputeMainMinimized();
+            if (!minimized && _dismissed) _dismissed = false;
+            _mainMinimized = minimized;
+        }
+
         private void PollOnce(object state)
         {
             if (Interlocked.Exchange(ref _pollBusy, 1) == 1) return;
             try
             {
+                try { UpdateMainWindowState(); } catch { }
                 string url = _baseUrl + "/api/orb-state?token=" + Uri.EscapeDataString(_token ?? "");
                 string s;
                 using (WebClient wc = new WebClient())

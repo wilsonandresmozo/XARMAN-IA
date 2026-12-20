@@ -4,7 +4,6 @@ import {
   KeyRound,
   Loader2,
   Mic,
-  Monitor,
   Plus,
   Radio,
   SendHorizontal,
@@ -935,16 +934,6 @@ export default function App() {
           </span>
           <button type="button" className="btn ghost small" onClick={() => openSettings("audit")}>
             <ShieldAlert size={15} /> Auditoría
-          </button>
-          <button
-            type="button"
-            className="btn ghost small"
-            title="Mostrar el orbe flotante 3D de XARMAN"
-            onClick={() =>
-              void api.openMiniHud().catch((error) => showToast(errorMessage(error)))
-            }
-          >
-            <Monitor size={15} /> Orbe
           </button>
           <button type="button" className="btn ghost small" onClick={() => void handleNewConversation()}>
             <Plus size={15} /> Nueva sesión

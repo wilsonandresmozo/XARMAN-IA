@@ -46,7 +46,7 @@ if ([string]::IsNullOrWhiteSpace($url)) { $url = 'http://127.0.0.1:4765' }
 $token = [string]$env:XARMAN_ORB_TOKEN
 
 $script:app = New-Object System.Windows.Application
-$script:app.ShutdownMode = [System.Windows.ShutdownMode]::OnMainWindowClose
+$script:app.ShutdownMode = [System.Windows.ShutdownMode]::OnExplicitShutdown
 
 $script:win = New-Object System.Windows.Window
 $script:win.Title = 'XARMAN ORB'
@@ -73,11 +73,11 @@ $menu = New-Object System.Windows.Controls.ContextMenu
 $miOpen = New-Object System.Windows.Controls.MenuItem
 $miOpen.Header = 'Abrir XARMAN'
 $miOpen.Add_Click({ $script:orb.OpenMain() })
-$miClose = New-Object System.Windows.Controls.MenuItem
-$miClose.Header = 'Cerrar orbe'
-$miClose.Add_Click({ $script:win.Close() })
+$miHide = New-Object System.Windows.Controls.MenuItem
+$miHide.Header = 'Ocultar orbe'
+$miHide.Add_Click({ $script:orb.Dismiss() })
 [void]$menu.Items.Add($miOpen)
-[void]$menu.Items.Add($miClose)
+[void]$menu.Items.Add($miHide)
 $script:orb.ContextMenu = $menu
 
 $script:win.Content = $script:orb
@@ -89,18 +89,44 @@ $script:win.Add_SourceInitialized({
   } catch { }
 })
 
+# El orbe permanece oculto hasta que la ventana principal de XARMAN se minimiza.
+$script:visTimer = New-Object System.Windows.Threading.DispatcherTimer
+$script:visTimer.Interval = [TimeSpan]::FromMilliseconds(150)
+$script:visTimer.Add_Tick({
+  try {
+    $want = $script:orb.ShouldShow
+    if ($want -and -not $script:win.IsVisible) {
+      $script:win.Show()
+      $script:win.Topmost = $true
+    } elseif (-not $want -and $script:win.IsVisible) {
+      $script:win.Hide()
+    }
+  } catch { }
+})
+
 $script:watch = New-Object System.Windows.Threading.DispatcherTimer
 $script:watch.Interval = [TimeSpan]::FromSeconds(4)
 $script:watch.Add_Tick({
-  if ($script:orb.ServerLost) { $script:win.Close() }
+  if ($script:orb.ServerLost) {
+    try {
+      if ($script:win.IsVisible) { $script:win.Close() } else { $script:app.Shutdown() }
+    } catch {
+      $script:app.Shutdown()
+    }
+  }
 })
 
 $script:win.Add_Loaded({
-  $script:orb.StartPolling()
-  $script:watch.Start()
+  try { $script:win.Topmost = $true } catch { }
 })
 $script:win.Add_Closed({
   $script:watch.Stop()
+  $script:visTimer.Stop()
+  $script:app.Shutdown()
 })
 
-[void]$script:app.Run($script:win)
+$script:orb.StartPolling()
+$script:watch.Start()
+$script:visTimer.Start()
+
+[void]$script:app.Run()
