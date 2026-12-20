@@ -3,9 +3,12 @@
  * Uso: npm run test:addressing
  */
 import {
+  buildVoiceAck,
   classifyConfirmation,
   extractWakeCommand,
   isIncompleteCommand,
+  isLikelyEcho,
+  isStopOnlyCommand,
 } from "../src/lib/addressing";
 
 let failures = 0;
@@ -74,6 +77,29 @@ check(isIncompleteCommand("necesito que me abras") === false, "frase completa: '
 check(isIncompleteCommand("dime la información del") === true, "frase incompleta: 'del'");
 check(isIncompleteCommand("abre el bloc de notas") === false, "frase completa: abrir bloc de notas");
 check(isIncompleteCommand("") === true, "texto vacío se considera incompleto");
+
+check(buildVoiceAck("abre youtube") === "Entendido, señor. Abriendo youtube.", "ack para abrir app");
+check(
+  buildVoiceAck("abre el bloc de notas y escribe hola") === "Entendido, señor. Abriendo el bloc de notas.",
+  "ack recorta la orden compuesta",
+);
+check(
+  buildVoiceAck("reproduce una canción") === "Entendido, señor. Buscando la música.",
+  "ack para música",
+);
+check(buildVoiceAck("hazme un resumen") === "Entendido, señor.", "ack genérica");
+check(isStopOnlyCommand("No, detente") === false, "stop solo: frase con más palabras no");
+check(isStopOnlyCommand("detente") === true, "stop solo: detente");
+check(isStopOnlyCommand("cancela") === true, "stop solo: cancela");
+check(isStopOnlyCommand("cierra eso") === false, "stop solo: cierra eso es una orden");
+check(
+  isLikelyEcho("contenido de la carpeta documentos", "el contenido de la carpeta documentos tiene tres archivos") === true,
+  "eco detectado cuando lo transcrito está dentro de lo hablado",
+);
+check(
+  isLikelyEcho("cierra eso", "el contenido de la carpeta documentos tiene tres archivos") === false,
+  "interrupción real no se confunde con eco",
+);
 
 console.log(failures === 0 ? "\nADDRESSING OK ✓" : `\nADDRESSING con ${failures} fallo(s) ✗`);
 process.exit(failures === 0 ? 0 : 1);

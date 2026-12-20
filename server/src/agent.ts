@@ -64,6 +64,7 @@ export interface ChatReply {
   provider: string;
   model: string;
   steps: number;
+  cancelled?: boolean;
 }
 
 interface ToolCall {
@@ -73,6 +74,23 @@ interface ToolCall {
 }
 
 const sessionAllows = new Set<string>();
+
+// Cancelación de la tarea en curso (cuando el usuario interrumpe para dar otra orden).
+let activeRun = false;
+let cancelRequested = false;
+let activeAbort: AbortController | null = null;
+
+/** Pide cancelar la tarea en curso; la ejecución actual termina lo antes posible. */
+export function cancelCurrentRun(): boolean {
+  if (!activeRun) return false;
+  cancelRequested = true;
+  try {
+    activeAbort?.abort();
+  } catch {
+    /* ignorar */
+  }
+  return true;
+}
 
 function emitAgentEvent(payload: Record<string, unknown>): void {
   broadcast("agent-event", payload);
@@ -230,102 +248,138 @@ export async function sendMessage(store: Store, text: string): Promise<ChatReply
   const tools = openaiTools();
   const maxSteps = Math.min(25, Math.max(1, store.settings.max_steps || 12));
 
-  for (let step = 1; step <= maxSteps; step++) {
-    emitAgentEvent({ kind: "status", status: "thinking", step, max_steps: maxSteps });
+  activeRun = true;
+  cancelRequested = false;
+  const abort = new AbortController();
+  activeAbort = abort;
 
-    let message: Record<string, unknown>;
-    try {
-      message = await chatCompletion(cfg, messages, tools, { sessionId: store.sessionId });
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      emitAgentEvent({ kind: "error", message: msg });
-      throw error;
-    }
-
-    const toolCalls = Array.isArray(message.tool_calls)
-      ? (message.tool_calls as ToolCall[])
-      : [];
-
-    if (toolCalls.length === 0) {
-      const content =
-        typeof message.content === "string" && message.content.trim()
-          ? message.content.trim()
-          : "Listo, señor.";
-
-      store.history.push({ role: "user", content: userText });
-      store.history.push({ role: "assistant", content });
-      if (store.history.length > 40) {
-        store.history.splice(0, store.history.length - 40);
-      }
-      store.saveHistory();
-
-      emitAgentEvent({
-        kind: "done",
-        steps: step,
-        provider: cfg.provider,
-        model: cfg.model,
-      });
-
-      return { reply: content, provider: cfg.provider, model: cfg.model, steps: step };
-    }
-
-    // Guardar el mensaje del asistente (limpio) con sus tool_calls.
-    messages.push({
-      role: "assistant",
-      content: message.content ?? null,
-      tool_calls: toolCalls,
+  const cancelledReply = (steps: number): ChatReply => {
+    emitAgentEvent({
+      kind: "done",
+      steps,
+      provider: cfg.provider,
+      model: cfg.model,
+      cancelled: true,
     });
+    return {
+      reply: "",
+      provider: cfg.provider,
+      model: cfg.model,
+      steps,
+      cancelled: true,
+    };
+  };
 
-    for (const tc of toolCalls) {
-      const callId = typeof tc.id === "string" ? tc.id : "";
-      const fname = typeof tc.function?.name === "string" ? tc.function.name : "";
-      let args: Record<string, unknown> = {};
+  try {
+    for (let step = 1; step <= maxSteps; step++) {
+      if (cancelRequested) return cancelledReply(step - 1);
+      emitAgentEvent({ kind: "status", status: "thinking", step, max_steps: maxSteps });
+
+      let message: Record<string, unknown>;
       try {
-        const parsed = JSON.parse(tc.function?.arguments || "{}");
-        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-          args = parsed as Record<string, unknown>;
+        message = await chatCompletion(cfg, messages, tools, {
+          sessionId: store.sessionId,
+          signal: abort.signal,
+        });
+      } catch (error) {
+        if (cancelRequested) return cancelledReply(step);
+        const msg = error instanceof Error ? error.message : String(error);
+        emitAgentEvent({ kind: "error", message: msg });
+        throw error;
+      }
+      if (cancelRequested) return cancelledReply(step);
+
+      const toolCalls = Array.isArray(message.tool_calls)
+        ? (message.tool_calls as ToolCall[])
+        : [];
+
+      if (toolCalls.length === 0) {
+        const content =
+          typeof message.content === "string" && message.content.trim()
+            ? message.content.trim()
+            : "Listo, señor.";
+
+        store.history.push({ role: "user", content: userText });
+        store.history.push({ role: "assistant", content });
+        if (store.history.length > 40) {
+          store.history.splice(0, store.history.length - 40);
         }
-      } catch {
-        args = {};
+        store.saveHistory();
+
+        emitAgentEvent({
+          kind: "done",
+          steps: step,
+          provider: cfg.provider,
+          model: cfg.model,
+        });
+
+        return { reply: content, provider: cfg.provider, model: cfg.model, steps: step };
       }
 
-      emitAgentEvent({
-        kind: "tool_call",
-        id: callId,
-        tool: fname,
-        args_summary: oneLine(JSON.stringify(args), 220),
-        step,
-      });
-
-      const outcome = await authorizeAndRun(store, fname, args);
-
-      emitAgentEvent({
-        kind: "tool_result",
-        id: callId,
-        tool: fname,
-        ok: outcome.ok,
-        decision: outcome.decision,
-        summary: oneLine(outcome.output, 320),
-      });
-
-      const contentForModel = outcome.ok
-        ? outcome.output
-        : `La herramienta no pudo completarse: ${outcome.output}`;
-
+      // Guardar el mensaje del asistente (limpio) con sus tool_calls.
       messages.push({
-        role: "tool",
-        tool_call_id: callId,
-        content: truncateForModel(contentForModel, 12_000),
+        role: "assistant",
+        content: message.content ?? null,
+        tool_calls: toolCalls,
       });
+
+      for (const tc of toolCalls) {
+        if (cancelRequested) return cancelledReply(step);
+        const callId = typeof tc.id === "string" ? tc.id : "";
+        const fname = typeof tc.function?.name === "string" ? tc.function.name : "";
+        let args: Record<string, unknown> = {};
+        try {
+          const parsed = JSON.parse(tc.function?.arguments || "{}");
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            args = parsed as Record<string, unknown>;
+          }
+        } catch {
+          args = {};
+        }
+
+        emitAgentEvent({
+          kind: "tool_call",
+          id: callId,
+          tool: fname,
+          args_summary: oneLine(JSON.stringify(args), 220),
+          step,
+        });
+
+        const outcome = await authorizeAndRun(store, fname, args);
+        if (cancelRequested) return cancelledReply(step);
+
+        emitAgentEvent({
+          kind: "tool_result",
+          id: callId,
+          tool: fname,
+          ok: outcome.ok,
+          decision: outcome.decision,
+          summary: oneLine(outcome.output, 320),
+        });
+
+        const contentForModel = outcome.ok
+          ? outcome.output
+          : `La herramienta no pudo completarse: ${outcome.output}`;
+
+        messages.push({
+          role: "tool",
+          tool_call_id: callId,
+          content: truncateForModel(contentForModel, 12_000),
+        });
+      }
     }
+
+    emitAgentEvent({ kind: "done", steps: maxSteps, provider: cfg.provider, model: cfg.model });
+
+    return {
+      reply: `He alcanzado el límite de ${maxSteps} pasos con esta tarea, señor. Puedes pedirme que continúe o dividirla en partes más pequeñas.`,
+      provider: cfg.provider,
+      model: cfg.model,
+      steps: maxSteps,
+    };
+  } finally {
+    activeRun = false;
+    activeAbort = null;
+    cancelRequested = false;
   }
-
-  emitAgentEvent({ kind: "done", steps: maxSteps, provider: cfg.provider, model: cfg.model });
-
-  return {
-    reply: `He alcanzado el límite de ${maxSteps} pasos con esta tarea, señor. Puedes pedirme que continúe o dividirla en partes más pequeñas.`,
-    provider: cfg.provider,
-    model: cfg.model,
-    steps: maxSteps,
-  };
 }

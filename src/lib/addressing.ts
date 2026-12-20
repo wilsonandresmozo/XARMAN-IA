@@ -246,3 +246,49 @@ export function classifyConfirmation(text: string): ConfirmationAnswer {
   if (YES_CONTAINS_RE.test(normalized)) return "yes";
   return "unknown";
 }
+
+/** Órdenes cortas que solo buscan detener o interrumpir a XARMAN (sin nueva tarea). */
+export function isStopOnlyCommand(text: string): boolean {
+  const normalized = normalizeText(text);
+  if (!normalized) return false;
+  return /^(no|nop|nada|detente|deten|para|parate|espera|esperate|silencio|callate|basta|cancelar|cancela|cancelalo|olvidalo|dejalo)$/.test(
+    normalized,
+  );
+}
+
+/** Frase breve de confirmación inmediata al recibir una orden hablada. */
+export function buildVoiceAck(command: string): string {
+  const raw = command.trim().replace(/[.!?¡¿]+$/g, "");
+  const low = normalizeText(raw);
+  if (!low) return "Entendido, señor.";
+  const openMatch = raw.match(/^(?:abre|abreme|abrir|lanza|inicia|ejecuta)\s+(.+)$/i);
+  if (openMatch) {
+    const target = openMatch[1]
+      .split(/\s+(?:y|para|por favor|luego)\b/i)[0]
+      .trim();
+    if (target) return `Entendido, señor. Abriendo ${target.slice(0, 50)}.`;
+    return "Entendido, señor. Abriendo.";
+  }
+  if (/^(reproduce|pon|ponme|escucha|toca)\b/.test(low)) {
+    return "Entendido, señor. Buscando la música.";
+  }
+  if (/^(cierra|cerrar)\b/.test(low)) return "Entendido, señor. Cerrando.";
+  if (/^(cambia|cambiate|pasa|ve a|muevete)\b/.test(low)) return "Entendido, señor. Cambiando.";
+  if (/^(busca|buscame|buscar)\b/.test(low)) return "Entendido, señor. Buscando.";
+  if (/^(lee|dime|muestra|muestrame|revisa|lista)\b/.test(low)) return "Entendido, señor. Revisando.";
+  if (/^(haz clic|dale click|haz click|click)\b/.test(low)) return "Entendido, señor. Haciendo clic.";
+  return "Entendido, señor.";
+}
+
+/** Detecta si lo transcrito es probablemente eco de la propia voz de XARMAN. */
+export function isLikelyEcho(transcript: string, spoken: string): boolean {
+  const t = normalizeText(transcript);
+  const s = normalizeText(spoken);
+  if (!t || !s) return false;
+  if (t.length >= 5 && s.includes(t)) return true;
+  const words = t.split(" ").filter((w) => w.length > 1);
+  if (words.length < 2) return false;
+  const spokenWords = new Set(s.split(" "));
+  const hits = words.filter((w) => spokenWords.has(w)).length;
+  return hits / words.length >= 0.6;
+}

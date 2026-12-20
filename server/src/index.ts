@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
-import { sendMessage } from "./agent";
+import { cancelCurrentRun, sendMessage } from "./agent";
 import { classifyAddressing } from "./gate";
 import {
   addSseClient,
@@ -601,6 +601,12 @@ async function handleApi(
     if (!key) throw new HttpError(400, "Proveedor desconocido.");
     store.secrets.delete(key);
     sendJson(res, 200, { ok: true });
+    return;
+  }
+
+  if (pathname === "/api/chat/cancel" && method === "POST") {
+    const cancelled = cancelCurrentRun();
+    sendJson(res, 200, { ok: true, cancelled });
     return;
   }
 

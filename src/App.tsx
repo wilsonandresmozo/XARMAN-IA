@@ -33,13 +33,17 @@ import {
 } from "./lib/audio";
 import { VoiceCapture } from "./lib/voiceCapture";
 import {
+  buildVoiceAck,
   classifyConfirmation,
   extractWakeCommand,
   isIncompleteCommand,
+  isLikelyEcho,
+  isStopOnlyCommand,
 } from "./lib/addressing";
 import type {
   ActivityState,
   ChatMessage,
+  ChatReply,
   PermissionDecision,
   PermissionRequest,
   SettingsView,
@@ -82,6 +86,11 @@ const TOOL_ACTION_LABELS: Record<string, string> = {
   open_application: "Abriendo aplicación",
   close_application: "Cerrando aplicación",
   list_open_windows: "Revisando ventanas abiertas",
+  manage_window: "Controlando ventanas",
+  inspect_window: "Leyendo la interfaz",
+  read_screen: "Leyendo la pantalla (OCR)",
+  mouse_action: "Controlando el ratón",
+  keyboard_action: "Enviando teclado",
   get_system_info: "Consultando el sistema",
   list_directory: "Revisando archivos",
   read_text_file: "Leyendo archivo",
@@ -92,6 +101,20 @@ const TOOL_ACTION_LABELS: Record<string, string> = {
   delegate_to_opencode: "Delegando tarea a OpenCode",
   remember_fact: "Guardando en memoria",
 };
+
+// Herramientas internas que no necesitan narración hablada de progreso.
+const SILENT_TOOLS = new Set([
+  "list_open_windows",
+  "inspect_window",
+  "read_screen",
+  "get_system_info",
+  "list_directory",
+  "read_text_file",
+  "search_files",
+  "take_screenshot",
+  "remember_fact",
+  "delegate_to_opencode",
+]);
 
 function toolActionLabel(tool: string): string {
   return TOOL_ACTION_LABELS[tool] ?? `Ejecutando ${tool}`;
@@ -167,11 +190,28 @@ export default function App() {
   const toastTimer = useRef<number | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
-  const sendRef = useRef<(text?: string) => void>(() => {});
+  const sendRef = useRef<(text?: string, opts?: { voice?: boolean }) => void>(() => {});
+
+  // Voz continua: barge-in, cola de interrupción y signos de vida hablados.
+  const activityRef = useRef<ActivityState>("idle");
+  const speechSeqRef = useRef(0);
+  const audioPlayingRef = useRef(false);
+  const spokenTextRef = useRef("");
+  const lastVoiceAtRef = useRef(0);
+  const lastProgressAtRef = useRef(0);
+  const bargeInRef = useRef(false);
+  const pendingCommandRef = useRef<{ text: string; voice: boolean } | null>(null);
+  const progressTimerRef = useRef<number | null>(null);
+  const progressPhraseIdxRef = useRef(0);
+  const announceToolRef = useRef<(tool: string, argsSummary: string) => void>(() => {});
 
   useEffect(() => {
     viewRef.current = view;
   }, [view]);
+
+  useEffect(() => {
+    activityRef.current = activity;
+  }, [activity]);
 
   useEffect(() => {
     autoSpeakRef.current = autoSpeak;
@@ -234,8 +274,10 @@ export default function App() {
   }, []);
 
   const stopAudio = useCallback(() => {
+    speechSeqRef.current++;
     audioRef.current?.stop();
     audioRef.current = null;
+    audioPlayingRef.current = false;
   }, []);
 
   // Carga inicial: ajustes + historial persistente
@@ -290,6 +332,7 @@ export default function App() {
         } else if (event.kind === "tool_call" && event.id) {
           const id = event.id;
           setActivity("acting");
+          announceToolRef.current(event.tool ?? "", event.args_summary ?? "");
           setTools((prev) => [
             ...prev.slice(-7),
             {
@@ -336,22 +379,35 @@ export default function App() {
         return;
       }
       stopAudio();
+      const seq = speechSeqRef.current;
+      spokenTextRef.current = clean;
       setActivity("speaking");
 
       const finish = () => {
+        if (speechSeqRef.current !== seq) return;
         audioRef.current = null;
+        audioPlayingRef.current = false;
         setActivity((prev) => (prev === "speaking" ? "idle" : prev));
+      };
+
+      const startPlayback = (handle: PlaybackHandle) => {
+        if (speechSeqRef.current !== seq) return;
+        audioPlayingRef.current = true;
+        lastVoiceAtRef.current = Date.now();
+        audioRef.current = handle;
       };
 
       // El backend usa OpenAI si hay clave o la voz local de Windows (SAPI) si no.
       // Si el backend falla, se intenta la voz del navegador como último recurso.
       try {
         const speech = await api.synthesizeSpeech(clean);
-        audioRef.current = playAudioBase64(speech.audio_base64, speech.mime, finish);
+        if (speechSeqRef.current !== seq) return;
+        startPlayback(playAudioBase64(speech.audio_base64, speech.mime, finish));
         return;
       } catch (error) {
+        if (speechSeqRef.current !== seq) return;
         if (localTtsAvailable()) {
-          audioRef.current = speakLocal(clean, current.settings.voice_name, finish);
+          startPlayback(speakLocal(clean, current.settings.voice_name, finish));
           return;
         }
         showToast(errorMessage(error));
@@ -360,6 +416,154 @@ export default function App() {
     },
     [showToast, stopAudio],
   );
+
+  /** Voz breve de progreso (acuses, «buscando…», «un momento…») sin cambiar el estado del HUD. */
+  const speakProgress = useCallback(
+    (text: string, opts: { force?: boolean; interrupt?: boolean } = {}) => {
+      const current = viewRef.current;
+      const clean = cleanForSpeech(text);
+      if (!clean || !current?.settings.voice_enabled || !autoSpeakRef.current) return;
+      const now = Date.now();
+      if (!opts.force && now - lastProgressAtRef.current < 1600) return;
+      if (audioPlayingRef.current && !opts.interrupt) return;
+      stopAudio();
+      lastProgressAtRef.current = now;
+      const seq = speechSeqRef.current;
+      spokenTextRef.current = clean;
+
+      const finish = () => {
+        if (speechSeqRef.current !== seq) return;
+        audioRef.current = null;
+        audioPlayingRef.current = false;
+      };
+      const startPlayback = (handle: PlaybackHandle) => {
+        if (speechSeqRef.current !== seq) return;
+        audioPlayingRef.current = true;
+        lastVoiceAtRef.current = Date.now();
+        audioRef.current = handle;
+      };
+
+      void (async () => {
+        try {
+          const speech = await api.synthesizeSpeech(clean);
+          if (speechSeqRef.current !== seq) return;
+          startPlayback(playAudioBase64(speech.audio_base64, speech.mime, finish));
+        } catch {
+          if (speechSeqRef.current !== seq) return;
+          if (localTtsAvailable()) {
+            startPlayback(speakLocal(clean, current.settings.voice_name, finish));
+          }
+        }
+      })();
+    },
+    [stopAudio],
+  );
+
+  const stopProgressTicker = useCallback(() => {
+    if (progressTimerRef.current) {
+      window.clearInterval(progressTimerRef.current);
+      progressTimerRef.current = null;
+    }
+  }, []);
+
+  /** Toma la orden pendiente de interrupción (si la hay) y limpia la cola. */
+  const takePendingCommand = useCallback((): { text: string; voice: boolean } | null => {
+    const pending = pendingCommandRef.current;
+    pendingCommandRef.current = null;
+    return pending;
+  }, []);
+
+  /** Si XARMAN tarda mucho en pensar o ejecutar, avisa cada pocos segundos de que sigue en ello. */
+  const startProgressTicker = useCallback(() => {
+    stopProgressTicker();
+    lastVoiceAtRef.current = Date.now();
+    progressPhraseIdxRef.current = 0;
+    const phrases = [
+      "Un momento, señor…",
+      "Sigo trabajando en ello, señor…",
+      "Ya casi está, señor…",
+    ];
+    progressTimerRef.current = window.setInterval(() => {
+      if (!busyRef.current) return;
+      if (pendingConfirmRef.current || awaitingCommandRef.current) return;
+      if (bargeInRef.current || manualWantedRef.current) return;
+      if (audioPlayingRef.current) return;
+      if (Date.now() - lastVoiceAtRef.current < 6500) return;
+      const phrase = phrases[progressPhraseIdxRef.current % phrases.length];
+      progressPhraseIdxRef.current++;
+      speakProgress(phrase, { force: true });
+    }, 1500);
+  }, [speakProgress, stopProgressTicker]);
+
+  /** Narra brevemente la acción que el agente está ejecutando (signos de vida). */
+  const announceTool = useCallback(
+    (tool: string, argsSummary: string) => {
+      if (SILENT_TOOLS.has(tool)) return;
+      if (audioPlayingRef.current) return;
+      if (Date.now() - lastVoiceAtRef.current < 1200) return;
+      let args: Record<string, unknown> = {};
+      try {
+        const parsed = JSON.parse(argsSummary || "{}");
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          args = parsed as Record<string, unknown>;
+        }
+      } catch {
+        args = {};
+      }
+      const str = (key: string): string =>
+        typeof args[key] === "string" ? String(args[key]).trim() : "";
+      let phrase: string;
+      switch (tool) {
+        case "open_application":
+          phrase = str("name")
+            ? `Buscando y abriendo ${str("name").slice(0, 40)}, señor.`
+            : "Buscando la aplicación, señor.";
+          break;
+        case "open_url":
+          phrase = "Abriendo la página, señor.";
+          break;
+        case "play_music":
+          phrase = str("query")
+            ? `Buscando ${str("query").slice(0, 40)} en YouTube, señor.`
+            : "Buscando música en YouTube, señor.";
+          break;
+        case "manage_window": {
+          const action = str("action") || "focus";
+          if (action === "close") phrase = "Cerrando la ventana, señor.";
+          else if (action === "minimize") phrase = "Minimizando la ventana, señor.";
+          else if (action === "maximize") phrase = "Maximizando la ventana, señor.";
+          else phrase = "Cambiando de ventana, señor.";
+          break;
+        }
+        case "mouse_action":
+          phrase = (str("action") || "click").includes("click")
+            ? "Haciendo clic, señor."
+            : "Moviendo el ratón, señor.";
+          break;
+        case "keyboard_action":
+          phrase =
+            (str("action") || "").toLowerCase() === "type"
+              ? "Escribiendo, señor."
+              : "Pulsando teclas, señor.";
+          break;
+        case "run_powershell":
+          phrase = "Ejecutando el comando, señor.";
+          break;
+        case "close_application":
+          phrase = "Cerrando la aplicación, señor.";
+          break;
+        case "write_text_file":
+          phrase = "Guardando el archivo, señor.";
+          break;
+        default:
+          phrase = `${toolActionLabel(tool)}, señor.`;
+          break;
+      }
+      speakProgress(phrase);
+    },
+    [speakProgress],
+  );
+  announceToolRef.current = announceTool;
 
   /** Aviso hablado cuando se detectó voz pero la transcripción llegó vacía (con enfriamiento). */
   const speakNotUnderstood = useCallback(() => {
@@ -418,30 +622,52 @@ export default function App() {
   }, []);
 
   /**
-   * Tras decir «Xarman» (o una frase a medias como «necesito que…») espera en
-   * silencio hasta que el usuario termine su orden, sin interrumpirle hablando.
+   * Tras decir «Xarman» o una frase a medias espera la orden del usuario:
+   *  - Solo el nombre: responde «¿Sí, señor?» de inmediato y queda armado para
+   *    captar la orden siguiente (sin clasificador ni palabra de activación).
+   *  - Frase incompleta («necesito que…»): espera en silencio hasta que complete.
    */
   const beginAwaitingCommand = useCallback(
     (fragment: string) => {
+      const cleanFragment = fragment.trim();
       awaitingCommandRef.current = true;
-      awaitingFragmentRef.current = fragment.trim();
+      awaitingFragmentRef.current = cleanFragment;
       setAwaitingCommand(true);
+      setActivity("listening");
       if (awaitingTimerRef.current) window.clearTimeout(awaitingTimerRef.current);
       const rawSeconds = viewRef.current?.settings.wake_wait_seconds ?? 8;
-      const waitMs = Math.min(30, Math.max(2, Math.round(rawSeconds))) * 1000;
+      const waitSeconds = Math.min(30, Math.max(2, Math.round(rawSeconds)));
+      const listenWindowMs = Math.max(12_000, waitSeconds * 2 * 1000);
+
+      const armListenWindow = () => {
+        if (awaitingTimerRef.current) window.clearTimeout(awaitingTimerRef.current);
+        awaitingTimerRef.current = window.setTimeout(() => {
+          awaitingTimerRef.current = null;
+          if (!awaitingCommandRef.current) return;
+          awaitingCommandRef.current = false;
+          awaitingFragmentRef.current = "";
+          setAwaitingCommand(false);
+          setActivity("idle");
+        }, listenWindowMs);
+      };
+
+      if (!cleanFragment) {
+        // Llamó a XARMAN sin orden todavía: responder de inmediato y seguir listo.
+        armListenWindow();
+        void speakReply("¿Sí, señor?");
+        return;
+      }
+
+      // Frase a medias: silencio mientras completa; si no completa, preguntar y seguir listo.
       awaitingTimerRef.current = window.setTimeout(() => {
         awaitingTimerRef.current = null;
         if (!awaitingCommandRef.current) return;
-        awaitingCommandRef.current = false;
         awaitingFragmentRef.current = "";
-        setAwaitingCommand(false);
-        setActivity("idle");
-        openFollowupWindow(true);
+        armListenWindow();
         void speakReply("¿Sí, señor?");
-      }, waitMs);
-      setActivity("listening");
+      }, waitSeconds * 1000);
     },
-    [openFollowupWindow, speakReply],
+    [speakReply],
   );
 
   const executeCommand = useCallback(
@@ -451,10 +677,24 @@ export default function App() {
       clearPendingConfirm();
       clearAwaitingCommand();
       setInput("");
-      sendRef.current(clean);
+      sendRef.current(clean, { voice: true });
     },
     [clearAwaitingCommand, clearPendingConfirm],
   );
+
+  /** Detiene la tarea/voz actual sin enviar una orden nueva (p. ej. «detente», «no»). */
+  const stopCurrentTask = useCallback(() => {
+    stopProgressTicker();
+    stopAudio();
+    clearAwaitingCommand();
+    pendingCommandRef.current = null;
+    if (busyRef.current) {
+      void api.cancelChat().catch(() => {
+        /* ignorar */
+      });
+    }
+    setActivity("idle");
+  }, [clearAwaitingCommand, stopAudio, stopProgressTicker]);
 
   const askConfirmation = useCallback(
     (command: string) => {
@@ -474,18 +714,50 @@ export default function App() {
   );
 
   const runSend = useCallback(
-    async (text: string) => {
+    async (text: string, opts?: { voice?: boolean }) => {
       if (!text || busyRef.current) return;
       busyRef.current = true;
       setBusy(true);
       setTools([]);
       clearPendingConfirm();
       clearAwaitingCommand();
+      pendingCommandRef.current = null;
       stopAudio();
       setMessages((prev) => [...prev, { id: uid(), role: "user", content: text, ts: Date.now() }]);
       setActivity("thinking");
+      startProgressTicker();
+      if (opts?.voice) {
+        const ack = buildVoiceAck(text);
+        window.setTimeout(() => {
+          if (busyRef.current) speakProgress(ack, { force: true, interrupt: true });
+        }, 40);
+      }
       try {
-        const reply = await api.chatSend(text);
+        let reply: ChatReply | null = null;
+        let lastError: unknown = null;
+        for (let attempt = 0; attempt < 4; attempt++) {
+          try {
+            reply = await api.chatSend(text);
+            lastError = null;
+            break;
+          } catch (error) {
+            lastError = error;
+            const msg = errorMessage(error);
+            // Si el servidor aún está terminando de cancelar la tarea anterior, reintentamos.
+            if (attempt < 3 && /ya está procesando/i.test(msg)) {
+              await new Promise((resolve) => window.setTimeout(resolve, 300));
+              continue;
+            }
+            break;
+          }
+        }
+        if (lastError) throw lastError;
+        if (!reply) throw new Error("Sin respuesta del núcleo local.");
+        stopProgressTicker();
+        if (reply.cancelled) {
+          // Tarea interrumpida por el usuario: no se muestra respuesta ni se habla.
+          return;
+        }
         setMessages((prev) => [
           ...prev,
           {
@@ -498,6 +770,10 @@ export default function App() {
         ]);
         // Tras cada respuesta se abre (en modo Seguimiento) la ventana de conversación.
         openFollowupWindow();
+        if (pendingCommandRef.current) {
+          // Ya llegó una orden nueva mientras terminaba: no hablar la respuesta vieja.
+          return;
+        }
         const shouldSpeak =
           autoSpeakRef.current && Boolean(viewRef.current?.settings.voice_enabled);
         if (shouldSpeak) {
@@ -506,24 +782,42 @@ export default function App() {
           setActivity("idle");
         }
       } catch (error) {
-        const msg = errorMessage(error);
-        setMessages((prev) => [
-          ...prev,
-          { id: uid(), role: "assistant", content: msg, ts: Date.now(), error: true },
-        ]);
-        setActivity("error");
-        window.setTimeout(() => setActivity((prev) => (prev === "error" ? "idle" : prev)), 4500);
+        stopProgressTicker();
+        if (!pendingCommandRef.current) {
+          const msg = errorMessage(error);
+          setMessages((prev) => [
+            ...prev,
+            { id: uid(), role: "assistant", content: msg, ts: Date.now(), error: true },
+          ]);
+          setActivity("error");
+          window.setTimeout(() => setActivity((prev) => (prev === "error" ? "idle" : prev)), 4500);
+        }
       } finally {
+        stopProgressTicker();
         busyRef.current = false;
         setBusy(false);
+        const next = takePendingCommand();
+        if (next) {
+          window.setTimeout(() => sendRef.current(next.text, { voice: next.voice }), 70);
+        }
       }
     },
-    [clearAwaitingCommand, clearPendingConfirm, openFollowupWindow, speakReply, stopAudio],
+    [
+      clearAwaitingCommand,
+      clearPendingConfirm,
+      openFollowupWindow,
+      speakProgress,
+      speakReply,
+      startProgressTicker,
+      stopAudio,
+      stopProgressTicker,
+      takePendingCommand,
+    ],
   );
 
-  function handleSend(override?: string) {
+  function handleSend(override?: string, opts?: { voice?: boolean }) {
     const text = (override ?? input).trim();
-    if (!text || busyRef.current) return;
+    if (!text) return;
     // Si hay una pregunta de confirmación pendiente, un "sí"/"no" escrito también la responde.
     if (pendingConfirmRef.current && classifyConfirmation(text) !== "unknown") {
       setInput("");
@@ -531,7 +825,19 @@ export default function App() {
       return;
     }
     setInput("");
-    void runSend(text);
+    if (busyRef.current) {
+      // Interrumpir la tarea actual y ejecutar esta orden apenas termine de cancelarse.
+      pendingCommandRef.current = { text, voice: Boolean(opts?.voice) };
+      stopProgressTicker();
+      stopAudio();
+      clearPendingConfirm();
+      setActivity("listening");
+      void api.cancelChat().catch(() => {
+        /* si ya no hay tarea activa, runSend la enviará igual al terminar */
+      });
+      return;
+    }
+    void runSend(text, opts);
   }
   sendRef.current = handleSend;
 
@@ -559,7 +865,7 @@ export default function App() {
    *  - Fuera de ventana → se descarta localmente (no se envía a ningún modelo).
    */
   const processVadText = useCallback(
-    async (rawText: string) => {
+    async (rawText: string, opts?: { barge?: boolean }) => {
       const text = rawText.trim();
       if (!text) {
         setActivity("idle");
@@ -602,8 +908,8 @@ export default function App() {
         clearPendingConfirm();
       }
 
-      // 1.5) Esperando que el usuario termine la orden tras "Xarman" o tras una frase incompleta.
-      // Mientras espera NO habla ni interrumpe: solo sigue escuchando en silencio.
+      // 1.5) Esperando la orden tras «Xarman» (o la continuación de una frase incompleta).
+      // Todo lo que diga el usuario aquí se toma directamente como orden, sin clasificador.
       if (awaitingCommandRef.current) {
         const wake = extractWakeCommand(text, wakeWord);
         if (wake.matched) {
@@ -614,6 +920,11 @@ export default function App() {
           executeCommand(wake.command);
           return;
         }
+        if (isStopOnlyCommand(text)) {
+          clearAwaitingCommand();
+          setActivity("idle");
+          return;
+        }
         const combined = `${awaitingFragmentRef.current} ${text}`.trim();
         if (isIncompleteCommand(combined)) {
           // Aún sigue incompleta: seguimos esperando sin responder.
@@ -621,6 +932,25 @@ export default function App() {
           return;
         }
         executeCommand(combined);
+        return;
+      }
+
+      // 1.7) El usuario interrumpió a XARMAN mientras hablaba o ejecutaba una tarea.
+      if (opts?.barge) {
+        if (isStopOnlyCommand(text)) {
+          stopCurrentTask();
+          return;
+        }
+        const wake = extractWakeCommand(text, wakeWord);
+        if (wake.matched) {
+          if (!wake.command || isIncompleteCommand(wake.command)) {
+            beginAwaitingCommand(wake.command);
+            return;
+          }
+          executeCommand(wake.command);
+          return;
+        }
+        executeCommand(text);
         return;
       }
 
@@ -669,16 +999,17 @@ export default function App() {
     [
       askConfirmation,
       beginAwaitingCommand,
+      clearAwaitingCommand,
       clearPendingConfirm,
       executeCommand,
       openFollowupWindow,
       showToast,
       speakReply,
+      stopCurrentTask,
     ],
   );
 
   const startManualTalk = useCallback(async () => {
-    if (busyRef.current) return;
     manualWantedRef.current = true;
     stopAudio();
     try {
@@ -767,18 +1098,9 @@ export default function App() {
     };
   }, []);
 
-  // Manos libres: VAD activo solo cuando XARMAN está en espera (no mientras piensa/habla).
-  const canListenVad =
-    handsFree &&
-    !loading &&
-    !busy &&
-    !recording &&
-    !settingsOpen &&
-    !permission &&
-    activity !== "thinking" &&
-    activity !== "acting" &&
-    activity !== "speaking" &&
-    activity !== "error";
+  // Manos libres: VAD siempre activo mientras no se grabe manualmente ni haya modales,
+  // para poder interrumpir (barge-in) mientras XARMAN piensa, ejecuta o habla.
+  const canListenVad = handsFree && !loading && !recording && !settingsOpen && !permission;
 
   useEffect(() => {
     let cancelled = false;
@@ -790,20 +1112,53 @@ export default function App() {
       try {
         const capture = await getCapture();
         if (cancelled) return;
+        bargeInRef.current = false;
         capture.startVad({
-          onSpeechStart: () =>
-            setActivity((p) => (p === "idle" || p === "listening" ? "listening" : p)),
+          onSpeechStart: () => {
+            const speakingNow = audioPlayingRef.current || activityRef.current === "speaking";
+            const working = busyRef.current;
+            if (speakingNow || working) {
+              bargeInRef.current = true;
+              // Red de seguridad: si el segmento se descarta (ruido), no dejar la marca colgada.
+              window.setTimeout(() => {
+                if (!audioPlayingRef.current && !busyRef.current) bargeInRef.current = false;
+              }, 10_000);
+            }
+            if (speakingNow) stopAudio();
+            if (speakingNow || working) {
+              setActivity("listening");
+            } else {
+              setActivity((p) => (p === "idle" || p === "listening" ? "listening" : p));
+            }
+          },
+          onSegmentDropped: () => {
+            bargeInRef.current = false;
+            setActivity((p) =>
+              p === "listening" ? (busyRef.current ? "thinking" : "idle") : p,
+            );
+          },
           onSegment: (wav) => {
+            const wasBarge = bargeInRef.current;
+            bargeInRef.current = false;
             setActivity("thinking");
             void (async () => {
               try {
                 const text = await transcribeWav(wav);
                 if (!text) {
+                  if (wasBarge || awaitingCommandRef.current) {
+                    setActivity(busyRef.current ? "thinking" : "idle");
+                    return;
+                  }
                   // Se detectó voz pero Whisper no entendió nada: avisamos al usuario.
                   speakNotUnderstood();
                   return;
                 }
-                await processVadText(text);
+                if (wasBarge && isLikelyEcho(text, spokenTextRef.current)) {
+                  // Era el eco de la propia voz de XARMAN: se ignora sin interrumpir.
+                  setActivity(busyRef.current ? "thinking" : "idle");
+                  return;
+                }
+                await processVadText(text, wasBarge ? { barge: true } : undefined);
               } catch (error) {
                 showToast(errorMessage(error));
                 setActivity((p) => (p === "thinking" ? "idle" : p));
@@ -823,7 +1178,15 @@ export default function App() {
       cancelled = true;
       captureRef.current?.stopVad();
     };
-  }, [canListenVad, getCapture, processVadText, showToast, speakNotUnderstood, transcribeWav]);
+  }, [
+    canListenVad,
+    getCapture,
+    processVadText,
+    showToast,
+    speakNotUnderstood,
+    stopAudio,
+    transcribeWav,
+  ]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -835,6 +1198,7 @@ export default function App() {
       if (followupTimerRef.current) window.clearTimeout(followupTimerRef.current);
       if (pendingTimerRef.current) window.clearTimeout(pendingTimerRef.current);
       if (awaitingTimerRef.current) window.clearTimeout(awaitingTimerRef.current);
+      if (progressTimerRef.current) window.clearInterval(progressTimerRef.current);
       const capture = captureRef.current;
       captureRef.current = null;
       if (capture) void capture.close();

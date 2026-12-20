@@ -74,6 +74,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ text }),
     }),
+  cancelChat: () =>
+    request<{ ok: boolean; cancelled: boolean }>("/api/chat/cancel", {
+      method: "POST",
+    }),
   gateClassify: (text: string) =>
     request<{ decision: "si" | "no" | "duda" }>("/api/gate/classify", {
       method: "POST",

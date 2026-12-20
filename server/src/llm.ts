@@ -81,11 +81,17 @@ async function providerFetch(
   url: string,
   init: RequestInit,
   timeoutMs: number,
+  externalSignal?: AbortSignal,
 ): Promise<Response> {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const signal = externalSignal ? AbortSignal.any([timeout, externalSignal]) : timeout;
   try {
-    return await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+    return await fetch(url, { ...init, signal });
   } catch (error) {
     const err = error as { name?: string; message?: string };
+    if (externalSignal?.aborted) {
+      throw new Error("Solicitud cancelada por el usuario.");
+    }
     if (err?.name === "TimeoutError" || err?.name === "AbortError") {
       throw new Error("El proveedor tardó demasiado en responder (tiempo de espera agotado).");
     }
@@ -101,7 +107,7 @@ export async function chatCompletion(
   cfg: ResolvedProvider,
   messages: unknown[],
   tools?: unknown[],
-  opts: { sessionId?: string; timeoutMs?: number } = {},
+  opts: { sessionId?: string; timeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<Record<string, unknown>> {
   const body: Record<string, unknown> = { model: cfg.model, messages };
   if (tools && tools.length > 0) {
@@ -127,6 +133,7 @@ export async function chatCompletion(
       body: JSON.stringify(body),
     },
     opts.timeoutMs ?? 120_000,
+    opts.signal,
   );
 
   const text = await res.text();

@@ -50,6 +50,7 @@ export interface ChatReply {
   provider: string;
   model: string;
   steps: number;
+  cancelled?: boolean;
 }
 
 export type Risk = "safe" | "confirm" | "danger";

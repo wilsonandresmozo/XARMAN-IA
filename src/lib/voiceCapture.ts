@@ -52,6 +52,8 @@ export function encodeWav16k(samples: Float32Array): Blob {
 export interface VadCallbacks {
   onSpeechStart?: () => void;
   onSegment?: (wav: Blob) => void;
+  /** Se dispara cuando hubo inicio de voz pero el segmento se descartó (ruido muy corto). */
+  onSegmentDropped?: () => void;
 }
 
 export class VoiceCapture {
@@ -256,7 +258,10 @@ export class VoiceCapture {
       const hadSpeech = this.speechRun >= 2;
       this.resetVad();
 
-      if (!hadSpeech || total === 0) return;
+      if (!hadSpeech || total === 0) {
+        callbacks.onSegmentDropped?.();
+        return;
+      }
       // Recortamos ~0.25 s de silencio final para acortar el audio.
       const keep = Math.max(0, total - Math.floor(sampleRate * 0.25));
       const merged = new Float32Array(keep);
@@ -269,6 +274,8 @@ export class VoiceCapture {
       }
       if (merged.length > sampleRate * 0.3) {
         callbacks.onSegment?.(encodeWav16k(resampleTo16k(merged, sampleRate)));
+      } else {
+        callbacks.onSegmentDropped?.();
       }
     }
   }
