@@ -84,8 +84,12 @@ check(
   "ack recorta la orden compuesta",
 );
 check(
-  buildVoiceAck("reproduce una canción") === "Entendido, señor. Buscando la música.",
-  "ack para música",
+  buildVoiceAck("reproduce una canción") === "Entendido, señor. Buscando una canción.",
+  "ack para música con nombre",
+);
+check(
+  buildVoiceAck("pon Rata Blanca Talismán por favor") === "Entendido, señor. Buscando Rata Blanca Talismán.",
+  "ack para música recorta 'por favor'",
 );
 check(buildVoiceAck("hazme un resumen") === "Entendido, señor.", "ack genérica");
 check(isStopOnlyCommand("No, detente") === false, "stop solo: frase con más palabras no");

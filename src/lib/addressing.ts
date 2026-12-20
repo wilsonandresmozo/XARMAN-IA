@@ -269,6 +269,12 @@ export function buildVoiceAck(command: string): string {
     if (target) return `Entendido, señor. Abriendo ${target.slice(0, 50)}.`;
     return "Entendido, señor. Abriendo.";
   }
+  const playMatch = raw.match(/^(?:reproduce|reproduceme|pon|ponme|escucha|toca)\s+(.+)$/i);
+  if (playMatch) {
+    const target = playMatch[1].replace(/\s+(?:por favor|en youtube)\s*$/i, "").trim();
+    if (target) return `Entendido, señor. Buscando ${target.slice(0, 50)}.`;
+    return "Entendido, señor. Buscando la música.";
+  }
   if (/^(reproduce|pon|ponme|escucha|toca)\b/.test(low)) {
     return "Entendido, señor. Buscando la música.";
   }

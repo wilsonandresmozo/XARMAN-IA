@@ -5,10 +5,13 @@ import path from "node:path";
 import {
   inspectWindowText,
   keyboardActionText,
+  listDesktopWindows,
   listOpenWindowsText,
   manageWindowText,
   mouseActionText,
+  navigateWindowToUrl,
   readScreenText,
+  type DesktopWindow,
 } from "./desktop";
 import type { Store } from "./state";
 
@@ -217,7 +220,8 @@ export function toolSpecs(): ToolSpec[] {
     },
     {
       name: "open_url",
-      description: "Abre una URL http/https en el navegador predeterminado del usuario.",
+      description:
+        "Abre una URL http/https en el navegador predeterminado del usuario. Si es una URL de YouTube y ya hay una ventana de YouTube abierta, la reutiliza navegando en esa misma ventana en vez de abrir otra.",
       parameters: {
         type: "OBJECT",
         properties: {
@@ -230,7 +234,7 @@ export function toolSpecs(): ToolSpec[] {
     {
       name: "play_music",
       description:
-        "Reproduce una canción, artista, álbum o playlist en YouTube: busca el primer resultado y lo abre con reproducción automática en el navegador. Úsala SIEMPRE para peticiones de música («reproduce…», «pon…», «quiero escuchar…»). No uses run_powershell ni open_url para buscar canciones.",
+        "Reproduce una canción, artista, álbum o playlist en YouTube: busca el primer resultado y lo reproduce automáticamente. Si ya existe una ventana de YouTube abierta, reproduce la nueva canción EN ESA MISMA ventana (deteniendo la anterior) sin abrir ventanas nuevas. Úsala SIEMPRE para peticiones de música («reproduce…», «pon…», «quiero escuchar…», «cambia la canción por…»). No uses run_powershell ni open_url para buscar canciones.",
       parameters: {
         type: "OBJECT",
         properties: {
@@ -1030,12 +1034,68 @@ async function toolCloseApplication(args: Record<string, unknown>): Promise<stri
   return text;
 }
 
-function toolOpenUrl(args: Record<string, unknown>): string {
+const YOUTUBE_BROWSER_PROCESSES = new Set([
+  "brave",
+  "chrome",
+  "msedge",
+  "firefox",
+  "opera",
+  "opera_gx",
+  "vivaldi",
+]);
+
+let lastYoutubeWindowId: number | null = null;
+
+export function isYoutubeWindowTitle(title: string): boolean {
+  const t = title.toLowerCase();
+  if (/google search|bing|duckduckgo/.test(t)) return false;
+  return /(^|[\s\-–—(])youtube([\s\-–—)]|$)/.test(t) || t.includes("youtube music");
+}
+
+function isYoutubeUrl(url: string): boolean {
+  return /^https?:\/\/([\w-]+\.)*(youtube\.com|youtu\.be|music\.youtube\.com)(\/|$)/i.test(url);
+}
+
+/** Busca una ventana de navegador con YouTube abierto para reutilizarla en vez de abrir otra. */
+async function findYoutubeBrowserWindow(): Promise<DesktopWindow | null> {
+  try {
+    const { windows } = await listDesktopWindows();
+    const candidates = windows.filter(
+      (w) => YOUTUBE_BROWSER_PROCESSES.has(w.process.toLowerCase()) && isYoutubeWindowTitle(w.title),
+    );
+    if (candidates.length === 0) {
+      lastYoutubeWindowId = null;
+      return null;
+    }
+    const tracked =
+      lastYoutubeWindowId !== null
+        ? candidates.find((w) => w.id === lastYoutubeWindowId)
+        : undefined;
+    const chosen = tracked ?? candidates.find((w) => !w.minimized) ?? candidates[0];
+    lastYoutubeWindowId = chosen.id;
+    return chosen;
+  } catch {
+    return null;
+  }
+}
+
+async function toolOpenUrl(args: Record<string, unknown>): Promise<string> {
   const url = argStr(args, "url");
   if (!/^https?:\/\//i.test(url)) {
     throw new Error("Solo se permiten URLs que empiecen por http:// o https://.");
   }
   if (/[\s"'\x00-\x1f]/.test(url)) throw new Error("URL inválida.");
+  if (isYoutubeUrl(url)) {
+    const existing = await findYoutubeBrowserWindow();
+    if (existing) {
+      try {
+        await navigateWindowToUrl(String(existing.id), url);
+        return `URL abierta en la ventana de YouTube ya existente (${existing.process}): ${url}`;
+      } catch {
+        /* si no se pudo manipular, se abre de forma normal */
+      }
+    }
+  }
   launchDetachedWindows([url]);
   return `URL abierta en el navegador: ${url}`;
 }
@@ -1100,14 +1160,29 @@ async function toolPlayMusic(args: Record<string, unknown>): Promise<string> {
   if (query.length > 200) throw new Error("La búsqueda de música es demasiado larga.");
 
   const videoId = await findFirstYoutubeVideoId(query);
-  if (videoId) {
-    const watchUrl = `https://www.youtube.com/watch?v=${videoId}&autoplay=1`;
-    launchDetachedWindows([watchUrl]);
-    return `Reproduciendo en YouTube: ${query} (https://www.youtube.com/watch?v=${videoId})`;
+  const targetUrl = videoId
+    ? `https://www.youtube.com/watch?v=${videoId}&autoplay=1`
+    : `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
+
+  const existing = await findYoutubeBrowserWindow();
+  if (existing) {
+    try {
+      await navigateWindowToUrl(String(existing.id), targetUrl);
+      if (videoId) {
+        return `Reproduciendo en la ventana de YouTube ya abierta (${existing.process}): ${query} (https://www.youtube.com/watch?v=${videoId})`;
+      }
+      return `No encontré un video directo; usé la ventana de YouTube ya abierta para buscar: ${query}`;
+    } catch (error) {
+      launchDetachedWindows([targetUrl]);
+      const detail = error instanceof Error ? error.message : String(error);
+      return `No se pudo reutilizar la ventana de YouTube (${detail}); abrí una nueva para: ${query}`;
+    }
   }
 
-  const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
-  launchDetachedWindows([searchUrl]);
+  launchDetachedWindows([targetUrl]);
+  if (videoId) {
+    return `Reproduciendo en YouTube: ${query} (https://www.youtube.com/watch?v=${videoId})`;
+  }
   return `No encontré un video directo; abrí los resultados de YouTube para: ${query}`;
 }
 

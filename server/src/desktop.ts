@@ -234,6 +234,29 @@ export async function listOpenWindowsText(args: Record<string, unknown>): Promis
   return truncateText([header, ...lines, footer].join("\n"), 5000);
 }
 
+/** Lista estructurada de ventanas visibles (para reutilizar ventanas existentes, etc.). */
+export async function listDesktopWindows(): Promise<{
+  screen: { w: number; h: number };
+  windows: DesktopWindow[];
+}> {
+  const res = await runAgent<ListWindowsResult>("list_windows", {}, 20_000);
+  return { screen: res.screen, windows: res.windows };
+}
+
+interface NavigateWindowResult extends AgentResultBase {
+  window: DesktopWindow | null;
+  url: string;
+}
+
+/** Enfoca una ventana y navega su pestaña actual escribiendo la URL en la barra de direcciones. */
+export async function navigateWindowToUrl(
+  selector: string,
+  url: string,
+): Promise<DesktopWindow | null> {
+  const res = await runAgent<NavigateWindowResult>("navigate_window", { window: selector, url }, 30_000);
+  return res.window;
+}
+
 // ---------------------------------------------------------------------------
 // manage_window
 // ---------------------------------------------------------------------------

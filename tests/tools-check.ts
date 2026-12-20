@@ -9,6 +9,7 @@ import { Store } from "../server/src/state";
 import {
   executeTool,
   extractFirstYoutubeVideoId,
+  isYoutubeWindowTitle,
   openaiTools,
   resolveApplication,
 } from "../server/src/tools";
@@ -66,6 +67,14 @@ async function main(): Promise<void> {
       "play_music reconoce enlaces watch?v=",
     );
     check(extractFirstYoutubeVideoId("sin videos aqui") === null, "play_music no inventa IDs");
+    check(
+      isYoutubeWindowTitle("(1746) Rata Blanca - Talisman (AUDIO) - YouTube - Brave") &&
+        isYoutubeWindowTitle("YouTube - Brave") &&
+        isYoutubeWindowTitle("YouTube Music - Brave") &&
+        !isYoutubeWindowTitle("How to use YouTube - Google Search") &&
+        !isYoutubeWindowTitle("XARMAN — Asistente Personal"),
+      "play_music reconoce ventanas de YouTube para reutilizarlas",
+    );
 
     const windows = await executeTool(store, "list_open_windows", {});
     check(

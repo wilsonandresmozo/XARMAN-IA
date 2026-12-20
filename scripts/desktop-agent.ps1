@@ -713,6 +713,33 @@ try {
       }
     }
 
+    'navigate_window' {
+      $selector = Arg-Str 'window' (Arg-Str 'target' '')
+      $index = Arg-Int 'index' 1
+      $url = Arg-Str 'url' ''
+      if ($url -notmatch '^https?://') { throw 'URL invalida para navegar.' }
+      $target = Select-Window $selector $index
+      $h = [IntPtr][int64]$target.id
+      [void][XD]::Activate($h)
+      Start-Sleep -Milliseconds 300
+      if ([XD]::GetForegroundWindow() -ne $h) {
+        [void][XD]::Activate($h)
+        Start-Sleep -Milliseconds 350
+      }
+      if ([XD]::GetForegroundWindow() -ne $h) {
+        throw "No se pudo poner en primer plano la ventana '$($target.title)' para navegar."
+      }
+      [void][XD]::PressCombo('ctrl+l')
+      Start-Sleep -Milliseconds 240
+      [void][XD]::TypeText($url)
+      Start-Sleep -Milliseconds 200
+      [void][XD]::PressCombo('enter')
+      Start-Sleep -Milliseconds 550
+      $after = $target
+      try { $after = Convert-Win ([XD]::InfoOf($h)) } catch { }
+      Emit-Result @{ ok = $true; window = $after; url = $url }
+    }
+
     default { Emit-Error "Accion desconocida: $Action" }
   }
 } catch {

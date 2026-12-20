@@ -102,8 +102,8 @@ const TOOL_ACTION_LABELS: Record<string, string> = {
   remember_fact: "Guardando en memoria",
 };
 
-// Herramientas internas que no necesitan narración hablada de progreso.
-const SILENT_TOOLS = new Set([
+// Herramientas internas/de lectura: se narran solo si hay silencio para no saturar la voz.
+const INTERNAL_TOOLS = new Set([
   "list_open_windows",
   "inspect_window",
   "read_screen",
@@ -112,8 +112,6 @@ const SILENT_TOOLS = new Set([
   "read_text_file",
   "search_files",
   "take_screenshot",
-  "remember_fact",
-  "delegate_to_opencode",
 ]);
 
 function toolActionLabel(tool: string): string {
@@ -488,7 +486,7 @@ export default function App() {
       if (pendingConfirmRef.current || awaitingCommandRef.current) return;
       if (bargeInRef.current || manualWantedRef.current) return;
       if (audioPlayingRef.current) return;
-      if (Date.now() - lastVoiceAtRef.current < 6500) return;
+      if (Date.now() - lastVoiceAtRef.current < 5000) return;
       const phrase = phrases[progressPhraseIdxRef.current % phrases.length];
       progressPhraseIdxRef.current++;
       speakProgress(phrase, { force: true });
@@ -498,9 +496,12 @@ export default function App() {
   /** Narra brevemente la acción que el agente está ejecutando (signos de vida). */
   const announceTool = useCallback(
     (tool: string, argsSummary: string) => {
-      if (SILENT_TOOLS.has(tool)) return;
+      if (tool === "remember_fact") return;
       if (audioPlayingRef.current) return;
-      if (Date.now() - lastVoiceAtRef.current < 1200) return;
+      const quietMs = Date.now() - lastVoiceAtRef.current;
+      const internal = INTERNAL_TOOLS.has(tool);
+      // Las acciones visibles se narran casi de inmediato; las lecturas internas solo si hay silencio.
+      if (internal ? quietMs < 3200 : quietMs < 900) return;
       let args: Record<string, unknown> = {};
       try {
         const parsed = JSON.parse(argsSummary || "{}");
@@ -555,11 +556,38 @@ export default function App() {
         case "write_text_file":
           phrase = "Guardando el archivo, señor.";
           break;
+        case "list_open_windows":
+          phrase = "Revisando las ventanas abiertas, señor.";
+          break;
+        case "inspect_window":
+          phrase = "Revisando la ventana, señor.";
+          break;
+        case "read_screen":
+          phrase = "Leyendo la pantalla, señor.";
+          break;
+        case "get_system_info":
+          phrase = "Consultando el sistema, señor.";
+          break;
+        case "list_directory":
+          phrase = "Revisando la carpeta, señor.";
+          break;
+        case "read_text_file":
+          phrase = "Leyendo el archivo, señor.";
+          break;
+        case "search_files":
+          phrase = "Buscando archivos, señor.";
+          break;
+        case "take_screenshot":
+          phrase = "Tomando una captura de pantalla, señor.";
+          break;
+        case "delegate_to_opencode":
+          phrase = "Delegando la tarea a OpenCode, señor.";
+          break;
         default:
           phrase = `${toolActionLabel(tool)}, señor.`;
           break;
       }
-      speakProgress(phrase);
+      speakProgress(phrase, { force: true });
     },
     [speakProgress],
   );
