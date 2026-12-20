@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import path from "node:path";
 
 export interface DesktopWindow {
@@ -101,87 +101,202 @@ function truncateText(text: string, max: number): string {
   return `${text.slice(0, max)}\n…[resultado truncado]`;
 }
 
+// ---------------------------------------------------------------------------
+// Agente de escritorio persistente (PowerShell en modo -Server)
+// Compila C# y carga UI Automation/OCR una sola vez; las acciones siguientes
+// responden en decenas de milisegundos en lugar de relanzar PowerShell.
+// ---------------------------------------------------------------------------
+
+const AGENT_MARKER = "@@XARMAN@@";
+
+interface PendingRequest {
+  resolve: (value: AgentResultBase) => void;
+  reject: (error: Error) => void;
+  timer: NodeJS.Timeout;
+}
+
+let agentProcess: ChildProcess | null = null;
+let agentStdoutBuffer = "";
+let agentStderrTail = "";
+let nextRequestId = 1;
+let requestQueue: Promise<unknown> = Promise.resolve();
+const pendingRequests = new Map<number, PendingRequest>();
+
+function rejectAllPending(message: string): void {
+  for (const [id, entry] of pendingRequests) {
+    clearTimeout(entry.timer);
+    pendingRequests.delete(id);
+    entry.reject(new Error(message));
+  }
+}
+
+function stopAgent(reason?: string): void {
+  const child = agentProcess;
+  agentProcess = null;
+  agentStdoutBuffer = "";
+  if (child) {
+    try {
+      child.kill();
+    } catch {
+      /* ignorar */
+    }
+  }
+  if (reason) rejectAllPending(reason);
+}
+
+function handleAgentLine(rawLine: string): void {
+  const line = rawLine.replace(/\r$/, "");
+  const marker = line.indexOf(AGENT_MARKER);
+  if (marker < 0) return;
+  let parsed: (AgentResultBase & { id?: number }) | null = null;
+  try {
+    parsed = JSON.parse(line.slice(marker + AGENT_MARKER.length)) as AgentResultBase & {
+      id?: number;
+    };
+  } catch {
+    return;
+  }
+  if (!parsed || typeof parsed !== "object") return;
+  const id = typeof parsed.id === "number" ? parsed.id : undefined;
+  if (id === undefined) return;
+  const entry = pendingRequests.get(id);
+  if (!entry) return;
+  pendingRequests.delete(id);
+  clearTimeout(entry.timer);
+  entry.resolve(parsed);
+}
+
+function ensureAgent(): ChildProcess {
+  if (agentProcess && agentProcess.exitCode === null && !agentProcess.killed) {
+    return agentProcess;
+  }
+  agentStdoutBuffer = "";
+  agentStderrTail = "";
+  const child = spawn(
+    "powershell",
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      AGENT_SCRIPT,
+      "-Server",
+    ],
+    { stdio: ["pipe", "pipe", "pipe"], windowsHide: true },
+  );
+  agentProcess = child;
+  child.stdout?.on("data", (chunk: Buffer) => {
+    if (agentProcess !== child) return;
+    agentStdoutBuffer += chunk.toString("utf8");
+    let newline = agentStdoutBuffer.indexOf("\n");
+    while (newline >= 0) {
+      const line = agentStdoutBuffer.slice(0, newline);
+      agentStdoutBuffer = agentStdoutBuffer.slice(newline + 1);
+      handleAgentLine(line);
+      newline = agentStdoutBuffer.indexOf("\n");
+    }
+    if (agentStdoutBuffer.length > 200_000) agentStdoutBuffer = "";
+  });
+  child.stderr?.on("data", (chunk: Buffer) => {
+    if (agentProcess !== child) return;
+    agentStderrTail = (agentStderrTail + chunk.toString("utf8")).slice(-1500);
+  });
+  child.on("error", (error) => {
+    if (agentProcess !== child) return;
+    agentProcess = null;
+    rejectAllPending(`No se pudo iniciar el agente de escritorio: ${error.message}`);
+  });
+  child.on("close", (code) => {
+    if (agentProcess !== child) return;
+    agentProcess = null;
+    const detail = agentStderrTail.replace(/<Objs[\s\S]*<\/Objs>/g, "").trim();
+    rejectAllPending(
+      `El agente de escritorio se cerró inesperadamente${code !== null ? ` (código ${code})` : ""}${detail ? `: ${detail.slice(0, 200)}` : "."}`,
+    );
+  });
+  return child;
+}
+
+function sendAgentRequest<T extends AgentResultBase>(
+  action: string,
+  args: Record<string, unknown>,
+  timeoutMs: number,
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let child: ChildProcess;
+    try {
+      child = ensureAgent();
+    } catch (error) {
+      reject(
+        new Error(
+          `No se pudo iniciar el agente de escritorio: ${error instanceof Error ? error.message : String(error)}`,
+        ),
+      );
+      return;
+    }
+    const id = nextRequestId++;
+    const entry: PendingRequest = {
+      resolve: (value) => {
+        const result = value as T;
+        if (result.ok === false) {
+          reject(new Error(result.error || "El agente de escritorio devolvió un error."));
+        } else {
+          resolve(result);
+        }
+      },
+      reject,
+      timer: setTimeout(() => {
+        pendingRequests.delete(id);
+        reject(
+          new Error(`La operación '${action}' tardó demasiado (${Math.round(timeoutMs / 1000)} s).`),
+        );
+        // Si el agente no responde, lo reiniciamos para no bloquear las siguientes órdenes.
+        stopAgent("El agente de escritorio no respondió a tiempo y fue reiniciado.");
+      }, timeoutMs),
+    };
+    pendingRequests.set(id, entry);
+    try {
+      if (!child.stdin) throw new Error("Sin entrada estándar para el agente.");
+      child.stdin.write(`${JSON.stringify({ id, action, args })}\n`);
+    } catch (error) {
+      pendingRequests.delete(id);
+      clearTimeout(entry.timer);
+      reject(
+        new Error(
+          `No se pudo enviar la orden al agente de escritorio: ${error instanceof Error ? error.message : String(error)}`,
+        ),
+      );
+    }
+  });
+}
+
 function runAgent<T extends AgentResultBase>(
   action: string,
   args: Record<string, unknown>,
   timeoutMs = 30_000,
 ): Promise<T> {
-  return new Promise((resolve, reject) => {
-    let stdout = "";
-    let stderr = "";
-    let settled = false;
-    let timer: NodeJS.Timeout | undefined;
-    const finish = (fn: () => void) => {
-      if (settled) return;
-      settled = true;
-      if (timer) clearTimeout(timer);
-      fn();
-    };
+  // El agente procesa las peticiones en orden; encadenamos para no mezclar respuestas.
+  const task = requestQueue.then(
+    () => sendAgentRequest<T>(action, args, timeoutMs),
+    () => sendAgentRequest<T>(action, args, timeoutMs),
+  );
+  requestQueue = task.then(
+    () => undefined,
+    () => undefined,
+  );
+  return task;
+}
 
-    const child = spawn(
-      "powershell",
-      [
-        "-NoProfile",
-        "-NonInteractive",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-File",
-        AGENT_SCRIPT,
-        "-Action",
-        action,
-      ],
-      {
-        env: { ...process.env, XARMAN_DESKTOP_ARGS: JSON.stringify(args) },
-        stdio: ["ignore", "pipe", "pipe"],
-        windowsHide: true,
-      },
-    );
+/** Cierra el proceso persistente del agente de escritorio (al apagar el servidor). */
+export function disposeDesktopAgent(): void {
+  stopAgent();
+}
 
-    timer = setTimeout(() => {
-      try {
-        child.kill();
-      } catch {
-        /* ignorar */
-      }
-      finish(() =>
-        reject(new Error(`La operación '${action}' tardó demasiado (${Math.round(timeoutMs / 1000)} s).`)),
-      );
-    }, timeoutMs);
-
-    child.stdout.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString("utf8");
-    });
-    child.stderr.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString("utf8");
-    });
-    child.on("error", (error) => {
-      finish(() => reject(new Error(`No se pudo iniciar el agente de escritorio: ${error.message}`)));
-    });
-    child.on("close", (code) => {
-      finish(() => {
-        const start = stdout.indexOf("{");
-        const end = stdout.lastIndexOf("}");
-        if (start >= 0 && end > start) {
-          try {
-            const parsed = JSON.parse(stdout.slice(start, end + 1)) as T;
-            if (parsed.ok === false) {
-              reject(new Error(parsed.error || "El agente de escritorio devolvió un error."));
-              return;
-            }
-            resolve(parsed);
-            return;
-          } catch {
-            /* salida no JSON: cae al error */
-          }
-        }
-        const detail = (stderr || stdout).replace(/<Objs[\s\S]*<\/Objs>/g, "").trim();
-        reject(
-          new Error(
-            detail ? detail.slice(0, 500) : `El agente de escritorio terminó con código ${code ?? -1}.`,
-          ),
-        );
-      });
-    });
+/** Arranca el agente en segundo plano para que la primera orden no espere su inicio. */
+export function warmupDesktopAgent(): void {
+  void runAgent("list_windows", {}, 15_000).catch(() => {
+    /* si falla, se reintentará cuando se use una herramienta de escritorio */
   });
 }
 

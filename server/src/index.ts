@@ -4,6 +4,7 @@ import fs from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import path from "node:path";
 import { cancelCurrentRun, sendMessage } from "./agent";
+import { disposeDesktopAgent, warmupDesktopAgent } from "./desktop";
 import { classifyAddressing } from "./gate";
 import {
   addSseClient,
@@ -847,6 +848,8 @@ server.listen(PORT, HOST, () => {
   console.log(`[Xarman] Servidor local listo en http://${HOST}:${PORT}`);
   warmupLocalWhisper(store.settings.local_stt_model || "base");
   warmupLocalTts(store);
+  // Deja listo el agente de escritorio persistente (ventanas, UIA, OCR, ratón/teclado).
+  warmupDesktopAgent();
   if (!NO_OPEN) {
     // Principal + ventanita mini siempre encima; launchWindows evita que los
     // dos lanzamientos de Edge compitan y deja la mini abierta al final.
@@ -873,6 +876,11 @@ server.listen(PORT, HOST, () => {
 
 function shutdown(): void {
   cancelShutdownTimer();
+  try {
+    disposeDesktopAgent();
+  } catch {
+    /* ignorar */
+  }
   try {
     if (orbRunning()) orbProcess?.kill();
   } catch {

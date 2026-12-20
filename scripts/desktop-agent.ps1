@@ -1,39 +1,26 @@
-param([Parameter(Mandatory = $true)][string]$Action)
+param(
+  [string]$Action = '',
+  [switch]$Server
+)
 
 # XARMAN - Agente de escritorio: ventanas, UI Automation, OCR de pantalla, raton y teclado.
-# Recibe argumentos JSON en XARMAN_DESKTOP_ARGS y responde JSON por stdout.
+# Modo -Server: proceso persistente que lee peticiones JSON por stdin y responde por stdout
+# con el prefijo @@XARMAN@@ (compila C# y carga ensamblados una sola vez -> mucho mas rapido).
+# Modo -Action (un solo uso): lee argumentos de XARMAN_DESKTOP_ARGS y escribe un JSON.
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 
-function Emit-Result($obj) {
-  $json = $obj | ConvertTo-Json -Depth 7 -Compress
-  [Console]::Out.Write($json)
-}
-function Emit-Error([string]$msg) {
-  $json = @{ ok = $false; error = $msg } | ConvertTo-Json -Compress
-  [Console]::Out.Write($json)
-  exit 0
-}
-
-$A = @{}
-if ($env:XARMAN_DESKTOP_ARGS) {
-  try {
-    $parsed = $env:XARMAN_DESKTOP_ARGS | ConvertFrom-Json
-    if ($parsed) {
-      foreach ($p in $parsed.PSObject.Properties) { $A[$p.Name] = $p.Value }
-    }
-  } catch { }
-}
+$script:A = @{}
 function Arg-Str([string]$name, [string]$default = '') {
-  if ($A.ContainsKey($name) -and $null -ne $A[$name]) { return [string]$A[$name] }
+  if ($script:A.ContainsKey($name) -and $null -ne $script:A[$name]) { return [string]$script:A[$name] }
   return $default
 }
 function Arg-Int([string]$name, [int]$default = 0) {
-  if ($A.ContainsKey($name) -and $null -ne $A[$name]) {
+  if ($script:A.ContainsKey($name) -and $null -ne $script:A[$name]) {
     $v = 0
-    if ([int]::TryParse([string]$A[$name], [ref]$v)) { return $v }
+    if ([int]::TryParse([string]$script:A[$name], [ref]$v)) { return $v }
   }
   return $default
 }
@@ -448,11 +435,23 @@ function Select-Window([string]$selector, [int]$index) {
   return $matches[$index - 1]
 }
 
+# Precarga de ensamblados para que la primera accion sea rapida.
+try { Add-Type -AssemblyName UIAutomationClient; Add-Type -AssemblyName UIAutomationTypes } catch { }
+try { Add-Type -AssemblyName System.Drawing; Add-Type -AssemblyName System.Runtime.WindowsRuntime } catch { }
 try {
-  switch ($Action) {
+  $null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime]
+  $null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Foundation, ContentType = WindowsRuntime]
+  $null = [Windows.Storage.StorageFile, Windows.Foundation, ContentType = WindowsRuntime]
+} catch { }
+
+
+function Invoke-DesktopAction([string]$ActionName, [hashtable]$ArgsMap) {
+  $script:A = $ArgsMap
+  try {
+    switch ($ActionName) {
     'list_windows' {
       $wins = Get-Windows
-      Emit-Result @{
+      return @{
         ok = $true
         screen = @{ w = [XD]::ScreenWidth(); h = [XD]::ScreenHeight() }
         windows = $wins
@@ -499,7 +498,7 @@ try {
       if ($act -ne 'close') {
         try { $after = Convert-Win ([XD]::InfoOf($h)) } catch { }
       }
-      Emit-Result @{ ok = $true; action = $act; focused = $focused; window = $after }
+      return @{ ok = $true; action = $act; focused = $focused; window = $after }
     }
 
     'inspect_window' {
@@ -568,7 +567,7 @@ try {
       $sorted = @($items | Sort-Object @{ Expression = { $_.y } }, @{ Expression = { $_.x } })
       $total = $sorted.Count
       $limited = @($sorted | Select-Object -First $max)
-      Emit-Result @{
+      return @{
         ok = $true
         window = $target
         total = $total
@@ -636,7 +635,7 @@ try {
           $w = [int](($maxX - $minX) * $inv); $h = [int](($maxY - $minY) * $inv)
           $lines += @{ text = $txt; x = $x; y = $y; w = $w; h = $h; cx = [int]($x + $w / 2); cy = [int]($y + $h / 2) }
         }
-        Emit-Result @{ ok = $true; screen = @{ w = $sw; h = $sh }; lines = $lines; language = $engine.RecognizerLanguage.LanguageTag }
+        return @{ ok = $true; screen = @{ w = $sw; h = $sh }; lines = $lines; language = $engine.RecognizerLanguage.LanguageTag }
       } finally {
         Remove-Item -Force $tmp -ErrorAction SilentlyContinue
       }
@@ -684,7 +683,7 @@ try {
       $cur = [XD]::CursorPos()
       $at = $null
       try { $at = Convert-Win ([XD]::WindowAt($cur[0], $cur[1])) } catch { }
-      Emit-Result @{ ok = $true; action = $act; cursor = @{ x = $cur[0]; y = $cur[1] }; at = $at }
+      return @{ ok = $true; action = $act; cursor = @{ x = $cur[0]; y = $cur[1] }; at = $at }
     }
 
     'keyboard' {
@@ -700,14 +699,14 @@ try {
           if ($text.Length -gt 4000) { throw 'Texto demasiado largo (maximo 4000).' }
           [void][XD]::TypeText($text)
           Start-Sleep -Milliseconds 80
-          Emit-Result @{ ok = $true; message = "Texto escrito ($($text.Length) caracteres)." }
+          return @{ ok = $true; message = "Texto escrito ($($text.Length) caracteres)." }
         }
         'press' {
           if ($keys.Length -eq 0) { throw 'Falta keys (ej. ctrl+l, enter, alt+tab).' }
           $ok = [XD]::PressCombo($keys)
           if (-not $ok) { throw "Combinacion de teclas no reconocida: $keys" }
           Start-Sleep -Milliseconds 80
-          Emit-Result @{ ok = $true; message = "Teclas pulsadas: $keys" }
+          return @{ ok = $true; message = "Teclas pulsadas: $keys" }
         }
         default { throw "Accion de teclado no valida: $act" }
       }
@@ -737,11 +736,53 @@ try {
       Start-Sleep -Milliseconds 550
       $after = $target
       try { $after = Convert-Win ([XD]::InfoOf($h)) } catch { }
-      Emit-Result @{ ok = $true; window = $after; url = $url }
+      return @{ ok = $true; window = $after; url = $url }
     }
 
-    default { Emit-Error "Accion desconocida: $Action" }
+    default { return @{ ok = $false; error = "Accion desconocida: $ActionName" } }
+    }
+    return @{ ok = $false; error = "Accion desconocida: $ActionName" }
+  } catch {
+    return @{ ok = $false; error = $_.Exception.Message }
   }
-} catch {
-  Emit-Error $_.Exception.Message
 }
+
+function Convert-ArgsFromObject($obj) {
+  $map = @{}
+  if ($obj) {
+    foreach ($p in $obj.PSObject.Properties) { $map[$p.Name] = $p.Value }
+  }
+  return $map
+}
+
+if ($Server) {
+  [Console]::InputEncoding = [Text.Encoding]::UTF8
+  while ($true) {
+    $line = [Console]::In.ReadLine()
+    if ($null -eq $line) { break }
+    $line = $line.Trim()
+    if ($line.Length -eq 0) { continue }
+    $reqId = $null
+    try {
+      $req = $line | ConvertFrom-Json
+      $reqId = $req.id
+      $result = Invoke-DesktopAction ([string]$req.action) (Convert-ArgsFromObject $req.args)
+      if ($null -eq $result) { $result = @{ ok = $false; error = 'Sin resultado.' } }
+      if ($result -is [hashtable]) { $result['id'] = $reqId }
+      $json = $result | ConvertTo-Json -Depth 7 -Compress
+      [Console]::Out.WriteLine('@@XARMAN@@' + $json)
+    } catch {
+      $errJson = @{ ok = $false; error = $_.Exception.Message; id = $reqId } | ConvertTo-Json -Compress
+      [Console]::Out.WriteLine('@@XARMAN@@' + $errJson)
+    }
+    [Console]::Out.Flush()
+  }
+  exit 0
+}
+
+$map = @{}
+if ($env:XARMAN_DESKTOP_ARGS) {
+  try { $map = Convert-ArgsFromObject ($env:XARMAN_DESKTOP_ARGS | ConvertFrom-Json) } catch { }
+}
+$res = Invoke-DesktopAction $Action $map
+[Console]::Out.Write(($res | ConvertTo-Json -Depth 7 -Compress))
