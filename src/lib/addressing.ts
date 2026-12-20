@@ -256,6 +256,19 @@ export function isStopOnlyCommand(text: string): boolean {
   );
 }
 
+const DIRECT_ORDER_RE =
+  /^(cierra|cerrar|abre|abrir|quita|quitar|cambia|cambiar|cambiate|pon|ponme|reproduce|reproduceme|sube|baja|silencia|mutea|pausa|reanuda|continua|sigue|busca|buscame|haz|hazme|dale|click|ve a|muestra|muestrame|dime|lee|revisa|guarda|escribe|borra|elimina|maximiza|minimiza|restaura|mueve|enfoca|selecciona|cancela|cancelar|detente|parate|espera|esperate)\b/;
+
+/**
+ * Heurística para aceptar como orden directa una frase que el clasificador marcó
+ * como ambigua (DUDA) durante una interrupción: solo si empieza con un verbo de orden.
+ */
+export function looksLikeDirectOrder(text: string): boolean {
+  const normalized = normalizeText(text);
+  if (!normalized) return false;
+  return DIRECT_ORDER_RE.test(normalized) || /\b(senor|por favor)\b/.test(normalized);
+}
+
 /** Frase breve de confirmación inmediata al recibir una orden hablada. */
 export function buildVoiceAck(command: string): string {
   const raw = command.trim().replace(/[.!?¡¿]+$/g, "");

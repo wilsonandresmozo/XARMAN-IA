@@ -39,6 +39,7 @@ import {
   isIncompleteCommand,
   isLikelyEcho,
   isStopOnlyCommand,
+  looksLikeDirectOrder,
 } from "./lib/addressing";
 import type {
   ActivityState,
@@ -963,7 +964,7 @@ export default function App() {
         return;
       }
 
-      // 1.7) El usuario interrumpió a XARMAN mientras hablaba o ejecutaba una tarea.
+      // 1.7) Alguien habló mientras XARMAN hablaba o ejecutaba: decidir si va dirigido a él.
       if (opts?.barge) {
         if (isStopOnlyCommand(text)) {
           stopCurrentTask();
@@ -971,6 +972,7 @@ export default function App() {
         }
         const wake = extractWakeCommand(text, wakeWord);
         if (wake.matched) {
+          stopAudio();
           if (!wake.command || isIncompleteCommand(wake.command)) {
             beginAwaitingCommand(wake.command);
             return;
@@ -978,8 +980,18 @@ export default function App() {
           executeCommand(wake.command);
           return;
         }
-        executeCommand(text);
-        return;
+        try {
+          const { decision } = await api.gateClassify(text);
+          if (decision === "si" || (decision === "duda" && looksLikeDirectOrder(text))) {
+            stopAudio();
+            executeCommand(text);
+            return;
+          }
+          // Voz ajena (TV, otra persona, conversación de fondo): no era para XARMAN; sigue igual.
+          return;
+        } catch {
+          return;
+        }
       }
 
       // 2) Modo libre (solo para pruebas): todo se envía al agente.
@@ -1033,6 +1045,7 @@ export default function App() {
       openFollowupWindow,
       showToast,
       speakReply,
+      stopAudio,
       stopCurrentTask,
     ],
   );
@@ -1146,18 +1159,15 @@ export default function App() {
             const speakingNow = audioPlayingRef.current || activityRef.current === "speaking";
             const working = busyRef.current;
             if (speakingNow || working) {
+              // XARMAN sigue hablando/trabajando mientras escucha: si la frase es para él,
+              // se detendrá justo al confirmarlo; si es TV u otra persona, no se interrumpe.
               bargeInRef.current = true;
-              // Red de seguridad: si el segmento se descarta (ruido), no dejar la marca colgada.
               window.setTimeout(() => {
                 if (!audioPlayingRef.current && !busyRef.current) bargeInRef.current = false;
               }, 10_000);
+              return;
             }
-            if (speakingNow) stopAudio();
-            if (speakingNow || working) {
-              setActivity("listening");
-            } else {
-              setActivity((p) => (p === "idle" || p === "listening" ? "listening" : p));
-            }
+            setActivity((p) => (p === "idle" || p === "listening" ? "listening" : p));
           },
           onSegmentDropped: () => {
             bargeInRef.current = false;
@@ -1168,13 +1178,14 @@ export default function App() {
           onSegment: (wav) => {
             const wasBarge = bargeInRef.current;
             bargeInRef.current = false;
-            setActivity("thinking");
+            if (!wasBarge) setActivity("thinking");
             void (async () => {
               try {
                 const text = await transcribeWav(wav);
                 if (!text) {
-                  if (wasBarge || awaitingCommandRef.current) {
-                    setActivity(busyRef.current ? "thinking" : "idle");
+                  if (wasBarge) return;
+                  if (awaitingCommandRef.current) {
+                    setActivity("idle");
                     return;
                   }
                   // Se detectó voz pero Whisper no entendió nada: avisamos al usuario.
@@ -1183,11 +1194,11 @@ export default function App() {
                 }
                 if (wasBarge && isLikelyEcho(text, spokenTextRef.current)) {
                   // Era el eco de la propia voz de XARMAN: se ignora sin interrumpir.
-                  setActivity(busyRef.current ? "thinking" : "idle");
                   return;
                 }
                 await processVadText(text, wasBarge ? { barge: true } : undefined);
               } catch (error) {
+                if (wasBarge) return;
                 showToast(errorMessage(error));
                 setActivity((p) => (p === "thinking" ? "idle" : p));
               }
@@ -1212,7 +1223,6 @@ export default function App() {
     processVadText,
     showToast,
     speakNotUnderstood,
-    stopAudio,
     transcribeWav,
   ]);
 

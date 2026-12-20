@@ -9,6 +9,7 @@ import {
   isIncompleteCommand,
   isLikelyEcho,
   isStopOnlyCommand,
+  looksLikeDirectOrder,
 } from "../src/lib/addressing";
 
 let failures = 0;
@@ -104,6 +105,10 @@ check(
   isLikelyEcho("cierra eso", "el contenido de la carpeta documentos tiene tres archivos") === false,
   "interrupción real no se confunde con eco",
 );
+check(looksLikeDirectOrder("cierra eso") === true, "orden directa: cierra eso");
+check(looksLikeDirectOrder("cambia de canción") === true, "orden directa: cambia de canción");
+check(looksLikeDirectOrder("No, ahí no es") === false, "no se asume orden por un 'no' suelto");
+check(looksLikeDirectOrder("¿Tú qué opinas?") === false, "pregunta ambigua no es orden directa");
 
 console.log(failures === 0 ? "\nADDRESSING OK ✓" : `\nADDRESSING con ${failures} fallo(s) ✗`);
 process.exit(failures === 0 ? 0 : 1);

@@ -15,6 +15,10 @@ export function blobToBase64(blob: Blob): Promise<string> {
 
 export interface PlaybackHandle {
   stop: () => void;
+  /** Pausa la reproducción para reanudarla después (barge-in cortés). */
+  pause?: () => void;
+  /** Reanuda una reproducción pausada. */
+  resume?: () => void;
 }
 
 export function playAudioBase64(
@@ -41,6 +45,18 @@ export function playAudioBase64(
         /* ignorar */
       }
       finish();
+    },
+    pause: () => {
+      if (finished) return;
+      try {
+        audio.pause();
+      } catch {
+        /* ignorar */
+      }
+    },
+    resume: () => {
+      if (finished) return;
+      void audio.play().catch(finish);
     },
   };
 }
@@ -145,6 +161,22 @@ export function speakLocal(
         /* ignorar */
       }
       finish();
+    },
+    pause: () => {
+      if (finished) return;
+      try {
+        synth.pause();
+      } catch {
+        /* ignorar */
+      }
+    },
+    resume: () => {
+      if (finished) return;
+      try {
+        synth.resume();
+      } catch {
+        /* ignorar */
+      }
     },
   };
 }
