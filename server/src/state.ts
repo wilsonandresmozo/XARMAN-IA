@@ -37,6 +37,16 @@ export interface AppSettings {
   speaker_id_enabled: boolean;
   /// Similitud mínima (0.35–0.85) para considerar que la voz es la del dueño
   speaker_threshold: number;
+  /// Micrófono elegido (vacío = automático, sigue el predeterminado de Windows)
+  mic_device_id: string;
+  /// Etiqueta del micrófono elegido (respaldo si cambia el id interno de Edge)
+  mic_device_label: string;
+  /// Sensibilidad del detector de voz: 1 (baja) a 10 (alta); 5 = equilibrada
+  mic_sensitivity: number;
+  /// Procesamiento de audio del navegador
+  mic_echo_cancellation: boolean;
+  mic_noise_suppression: boolean;
+  mic_auto_gain: boolean;
 }
 
 export interface SpeakerStatus {
@@ -111,6 +121,12 @@ export function defaultSettings(): AppSettings {
     local_tts_voice: "es-MX-JorgeNeural",
     speaker_id_enabled: false,
     speaker_threshold: 0.55,
+    mic_device_id: "",
+    mic_device_label: "",
+    mic_sensitivity: 5,
+    mic_echo_cancellation: true,
+    mic_noise_suppression: true,
+    mic_auto_gain: true,
   };
 }
 
@@ -149,6 +165,10 @@ export function normalizeSettings(input: Partial<AppSettings> | null | undefined
   const speakerThreshold = Number.isFinite(thresholdRaw)
     ? Math.min(0.85, Math.max(0.35, Math.round(thresholdRaw * 100) / 100))
     : base.speaker_threshold;
+  const micSensRaw = Number(src.mic_sensitivity ?? base.mic_sensitivity);
+  const micSensitivity = Number.isFinite(micSensRaw)
+    ? Math.min(10, Math.max(1, Math.round(micSensRaw)))
+    : base.mic_sensitivity;
   return {
     provider: safeProvider,
     model: String(src.model ?? base.model).trim().slice(0, 120),
@@ -173,6 +193,12 @@ export function normalizeSettings(input: Partial<AppSettings> | null | undefined
     local_tts_voice: (String(src.local_tts_voice ?? base.local_tts_voice).trim() || "es-MX-JorgeNeural").slice(0, 60),
     speaker_id_enabled: src.speaker_id_enabled === true,
     speaker_threshold: speakerThreshold,
+    mic_device_id: String(src.mic_device_id ?? "").trim().slice(0, 200),
+    mic_device_label: String(src.mic_device_label ?? "").trim().slice(0, 200),
+    mic_sensitivity: micSensitivity,
+    mic_echo_cancellation: src.mic_echo_cancellation !== false,
+    mic_noise_suppression: src.mic_noise_suppression !== false,
+    mic_auto_gain: src.mic_auto_gain !== false,
   };
 }
 

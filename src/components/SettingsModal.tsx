@@ -18,7 +18,14 @@ import {
 } from "lucide-react";
 import { api, errorMessage } from "../lib/api";
 import { blobToBase64, playAudioBase64, type PlaybackHandle } from "../lib/audio";
-import { VoiceCapture } from "../lib/voiceCapture";
+import {
+  MicMonitor,
+  VoiceCapture,
+  listMicrophones,
+  micConfigFrom,
+  type MicDeviceInfo,
+  type MicLevelSample,
+} from "../lib/voiceCapture";
 import type {
   AppSettings,
   AuditEntry,
@@ -43,6 +50,12 @@ const SPEAKER_PHRASES = [
   "Pon música en YouTube y dime qué hora es.",
   "Revisa qué ventanas tengo abiertas en este momento.",
 ];
+
+function sensitivityLabel(value: number): string {
+  if (value <= 3) return "baja, solo voz cercana";
+  if (value <= 6) return "equilibrada";
+  return "alta, voz suave o lejos";
+}
 
 const VOICES: Array<{ id: string; label: string }> = [
   { id: "onyx", label: "Onyx — masculina, profunda (recomendada)" },
@@ -105,6 +118,16 @@ export default function SettingsModal({
   const speakerTimerRef = useRef<number | null>(null);
   const speakerAutoStopRef = useRef<number | null>(null);
 
+  // Micrófono: dispositivos, prueba de nivel y configuración
+  const [micDevices, setMicDevices] = useState<MicDeviceInfo[]>([]);
+  const [micDevicesLoading, setMicDevicesLoading] = useState(false);
+  const [micTesting, setMicTesting] = useState(false);
+  const [micTestBusy, setMicTestBusy] = useState(false);
+  const [micSample, setMicSample] = useState<MicLevelSample | null>(null);
+  const [micTestLabel, setMicTestLabel] = useState("");
+  const [micTestError, setMicTestError] = useState<string | null>(null);
+  const micMonitorRef = useRef<MicMonitor | null>(null);
+
   useEffect(() => {
     if (!open) {
       previewAudioRef.current?.stop();
@@ -133,8 +156,105 @@ export default function SettingsModal({
       if (cap) void cap.close();
       setSampleRecording(null);
       setRecordSeconds(0);
+      const monitor = micMonitorRef.current;
+      micMonitorRef.current = null;
+      if (monitor) void monitor.stop();
+      setMicTesting(false);
+      setMicSample(null);
+      setMicTestError(null);
+      setMicTestLabel("");
     };
   }, [open, tab]);
+
+  // Lista de micrófonos disponibles (se actualiza al conectar/quitar dispositivos).
+  useEffect(() => {
+    if (!open || tab !== "settings") return;
+    let cancelled = false;
+    const load = async (requestPermission: boolean) => {
+      setMicDevicesLoading(true);
+      try {
+        const devices = await listMicrophones(requestPermission);
+        if (!cancelled) setMicDevices(devices);
+      } catch {
+        if (!cancelled) setMicDevices([]);
+      } finally {
+        if (!cancelled) setMicDevicesLoading(false);
+      }
+    };
+    void load(true);
+    const onChange = () => void load(false);
+    navigator.mediaDevices?.addEventListener?.("devicechange", onChange);
+    return () => {
+      cancelled = true;
+      navigator.mediaDevices?.removeEventListener?.("devicechange", onChange);
+    };
+  }, [open, tab]);
+
+  // Si el deviceId guardado cambió pero la etiqueta coincide, actualizamos el id.
+  useEffect(() => {
+    if (!open || tab !== "settings" || micDevices.length === 0) return;
+    setDraft((d) => {
+      const savedId = d.mic_device_id?.trim() ?? "";
+      if (!savedId || micDevices.some((m) => m.deviceId === savedId)) return d;
+      const savedLabel = d.mic_device_label?.trim() ?? "";
+      if (!savedLabel) return d;
+      const wanted = savedLabel.toLowerCase();
+      const match =
+        micDevices.find((m) => m.label === savedLabel) ??
+        micDevices.find((m) => m.label.toLowerCase().includes(wanted)) ??
+        micDevices.find((m) => wanted.includes(m.label.toLowerCase()));
+      return match ? { ...d, mic_device_id: match.deviceId, mic_device_label: match.label } : d;
+    });
+  }, [open, tab, micDevices]);
+
+  async function refreshMicDevices(requestPermission = false) {
+    setMicDevicesLoading(true);
+    try {
+      setMicDevices(await listMicrophones(requestPermission));
+    } catch {
+      setMicDevices([]);
+    } finally {
+      setMicDevicesLoading(false);
+    }
+  }
+
+  async function startMicTest() {
+    if (micTesting || micTestBusy || sampleRecordingRef.current || speakerBusy) return;
+    setMicTestBusy(true);
+    setMicTestError(null);
+    setMicSample(null);
+    setMicTestLabel("");
+    const monitor = new MicMonitor();
+    try {
+      micMonitorRef.current = monitor;
+      await monitor.start(micConfigFrom(draft), draft.mic_sensitivity, (sample) => {
+        setMicSample(sample);
+      });
+      if (micMonitorRef.current !== monitor) {
+        // Se cerró el modal o se canceló mientras abría.
+        void monitor.stop();
+        return;
+      }
+      setMicTestLabel(monitor.label);
+      setMicTesting(true);
+    } catch {
+      if (micMonitorRef.current === monitor) micMonitorRef.current = null;
+      void monitor.stop();
+      setMicTestError(
+        "No se pudo abrir el micrófono. Revisa que esté conectado y que Edge/Windows tengan permiso de micrófono.",
+      );
+    } finally {
+      setMicTestBusy(false);
+    }
+  }
+
+  async function stopMicTest() {
+    const monitor = micMonitorRef.current;
+    micMonitorRef.current = null;
+    setMicTesting(false);
+    setMicSample(null);
+    if (monitor) await monitor.stop();
+  }
 
   function clearSpeakerTimers() {
     if (speakerTimerRef.current) window.clearInterval(speakerTimerRef.current);
@@ -144,12 +264,12 @@ export default function SettingsModal({
   }
 
   async function startSampleRecording(mode: "enroll" | "test") {
-    if (speakerBusy || sampleRecordingRef.current) return;
+    if (speakerBusy || sampleRecordingRef.current || micTesting) return;
     setSpeakerError(null);
     setTestResult(null);
     try {
       const capture = new VoiceCapture();
-      await capture.ensureStarted();
+      await capture.ensureStarted(micConfigFrom(draft));
       speakerCaptureRef.current = capture;
       capture.startManual();
       sampleRecordingRef.current = mode;
@@ -318,6 +438,13 @@ export default function SettingsModal({
       setRecordSeconds(0);
       setSpeakerError(null);
       setTestResult(null);
+      const monitor = micMonitorRef.current;
+      micMonitorRef.current = null;
+      if (monitor) void monitor.stop();
+      setMicTesting(false);
+      setMicSample(null);
+      setMicTestError(null);
+      setMicTestLabel("");
     }
   }, [open, initialTab, view.settings]);
 
@@ -352,6 +479,12 @@ export default function SettingsModal({
   if (!open) return null;
 
   const preset = view.providers.find((p) => p.id === draft.provider);
+  const micDb = micSample ? Math.max(-60, Math.min(0, micSample.db)) : -60;
+  const micMeterPct = micSample ? Math.max(0, Math.min(100, ((micDb + 60) / 60) * 100)) : 0;
+  const micThresholdPct = micSample
+    ? Math.max(0, Math.min(100, ((Math.max(-60, Math.min(0, micSample.thresholdDb)) + 60) / 60) * 100))
+    : 0;
+  const micVoiceDetected = Boolean(micSample && micSample.rms > micSample.threshold);
 
   function selectProvider(id: ProviderId) {
     const next = view.providers.find((p) => p.id === id);
@@ -781,6 +914,7 @@ export default function SettingsModal({
                           className={`btn small ${sampleRecording === "test" ? "danger" : "secondary"}`}
                           disabled={
                             speakerBusy ||
+                            micTesting ||
                             (Boolean(sampleRecording) && sampleRecording !== "test")
                           }
                           onClick={() =>
@@ -802,7 +936,7 @@ export default function SettingsModal({
                         <button
                           type="button"
                           className="btn small ghost"
-                          disabled={speakerBusy || Boolean(sampleRecording)}
+                          disabled={speakerBusy || micTesting || Boolean(sampleRecording)}
                           onClick={startEnrollment}
                         >
                           Volver a registrar
@@ -810,7 +944,7 @@ export default function SettingsModal({
                         <button
                           type="button"
                           className="btn small ghost danger-text"
-                          disabled={speakerBusy || Boolean(sampleRecording)}
+                          disabled={speakerBusy || micTesting || Boolean(sampleRecording)}
                           onClick={() => void handleDeleteSpeaker()}
                           title="Borrar huella de voz"
                         >
@@ -845,6 +979,7 @@ export default function SettingsModal({
                           className={`btn small ${sampleRecording === "enroll" ? "danger" : "primary"}`}
                           disabled={
                             speakerBusy ||
+                            micTesting ||
                             (Boolean(sampleRecording) && sampleRecording !== "enroll")
                           }
                           onClick={() =>
@@ -923,6 +1058,189 @@ export default function SettingsModal({
                     registres tu voz.
                   </p>
                 )}
+              </section>
+
+              <section className="settings-card span-2">
+                <div className="card-title">
+                  <Mic size={16} /> Micrófono
+                </div>
+                <div className="field-row" style={{ alignItems: "flex-end" }}>
+                  <label className="field grow">
+                    <span>
+                      Micrófono de entrada
+                      {micDevicesLoading ? " · buscando micrófonos…" : ""}
+                    </span>
+                    <select
+                      value={draft.mic_device_id ?? ""}
+                      disabled={micTesting}
+                      onChange={(e) => {
+                        const id = e.target.value;
+                        const device = micDevices.find((m) => m.deviceId === id);
+                        setDraft({
+                          ...draft,
+                          mic_device_id: id,
+                          mic_device_label: device?.label ?? "",
+                        });
+                      }}
+                    >
+                      <option value="">Automático (predeterminado de Windows)</option>
+                      {draft.mic_device_id &&
+                        !micDevices.some((m) => m.deviceId === draft.mic_device_id) && (
+                          <option value={draft.mic_device_id}>
+                            {draft.mic_device_label || "Micrófono guardado"} (no conectado ahora)
+                          </option>
+                        )}
+                      {micDevices.map((m) => (
+                        <option key={m.deviceId} value={m.deviceId}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    className={`btn small ${micTesting ? "danger" : "secondary"}`}
+                    onClick={() =>
+                      micTesting ? void stopMicTest() : void startMicTest()
+                    }
+                    disabled={
+                      micTestBusy || Boolean(sampleRecording) || speakerBusy
+                    }
+                  >
+                    {micTesting ? (
+                      <>
+                        <Square size={14} /> Detener prueba
+                      </>
+                    ) : micTestBusy ? (
+                      <>
+                        <Loader2 size={14} className="spin" /> Abriendo…
+                      </>
+                    ) : (
+                      <>
+                        <Mic size={14} /> Probar micrófono
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn small ghost"
+                    disabled={micDevicesLoading || micTesting}
+                    onClick={() => void refreshMicDevices(true)}
+                    title="Actualizar lista de micrófonos"
+                  >
+                    <RefreshCw size={14} className={micDevicesLoading ? "spin" : ""} />
+                  </button>
+                </div>
+                <p className="card-hint">
+                  «Automático» sigue el micrófono predeterminado de Windows y cambia solo al
+                  conectar o quitar un set de audio (p. ej. pasa al micrófono integrado de la
+                  laptop). Si eliges uno concreto y se desconecta, XARMAN usa el predeterminado
+                  mientras vuelve. Recuerda pulsar «Guardar ajustes».
+                </p>
+
+                {micTesting && (
+                  <div className="secret-row">
+                    <div className="secret-meta">
+                      <span className="secret-name">Prueba de micrófono en vivo</span>
+                      <span className={`status-pill ${micVoiceDetected ? "ok" : "off"}`}>
+                        {micVoiceDetected ? "Voz detectada" : "Silencio / fondo"}
+                      </span>
+                    </div>
+                    <div className="mic-meter" aria-hidden="true">
+                      <div
+                        className={`mic-meter-fill ${micVoiceDetected ? "voice" : ""}`}
+                        style={{ width: `${micMeterPct}%` }}
+                      />
+                      {micSample && (
+                        <div
+                          className="mic-meter-threshold"
+                          style={{ left: `${micThresholdPct}%` }}
+                          title="Umbral de activación"
+                        />
+                      )}
+                    </div>
+                    <p className="card-hint">
+                      {micSample
+                        ? `${Math.round(micSample.db)} dB · umbral ${Math.round(micSample.thresholdDb)} dB · entrada real: «${micSample.label || micTestLabel || "micrófono"}»`
+                        : "Esperando audio del micrófono…"}
+                    </p>
+                  </div>
+                )}
+                {micTestError && <p className="card-hint speaker-bad">{micTestError}</p>}
+
+                <div className="field-row">
+                  <label className="field grow">
+                    <span>
+                      Sensibilidad del micrófono: {draft.mic_sensitivity ?? 5}/10 (
+                      {sensitivityLabel(draft.mic_sensitivity ?? 5)})
+                    </span>
+                    <input
+                      type="range"
+                      min={1}
+                      max={10}
+                      step={1}
+                      value={draft.mic_sensitivity ?? 5}
+                      onChange={(e) => {
+                        const value = Number(e.target.value);
+                        setDraft({ ...draft, mic_sensitivity: value });
+                        micMonitorRef.current?.setSensitivity(value);
+                      }}
+                    />
+                  </label>
+                </div>
+                <p className="card-hint">
+                  Sube la sensibilidad si te cuesta que XARMAN te escuche (voz suave o micrófono
+                  lejos); bájala si se activa con ventilador, TV o ruido de fondo. Con tu huella
+                  de voz activa, las voces ajenas se siguen ignorando.
+                </p>
+
+                <div className="field-row">
+                  <label className="toggle-row" style={{ flex: "1 1 220px" }}>
+                    <input
+                      type="checkbox"
+                      checked={draft.mic_echo_cancellation !== false}
+                      disabled={micTesting}
+                      onChange={(e) =>
+                        setDraft({ ...draft, mic_echo_cancellation: e.target.checked })
+                      }
+                    />
+                    <span>
+                      <strong>Cancelar eco</strong>
+                      <small>Evita que XARMAN se escuche a sí mismo por los altavoces.</small>
+                    </span>
+                  </label>
+                  <label className="toggle-row" style={{ flex: "1 1 220px" }}>
+                    <input
+                      type="checkbox"
+                      checked={draft.mic_noise_suppression !== false}
+                      disabled={micTesting}
+                      onChange={(e) =>
+                        setDraft({ ...draft, mic_noise_suppression: e.target.checked })
+                      }
+                    />
+                    <span>
+                      <strong>Suprimir ruido</strong>
+                      <small>Filtra ventiladores, teclado y zumbidos de fondo.</small>
+                    </span>
+                  </label>
+                  <label className="toggle-row" style={{ flex: "1 1 220px" }}>
+                    <input
+                      type="checkbox"
+                      checked={draft.mic_auto_gain !== false}
+                      disabled={micTesting}
+                      onChange={(e) => setDraft({ ...draft, mic_auto_gain: e.target.checked })}
+                    />
+                    <span>
+                      <strong>Volumen automático</strong>
+                      <small>Sube tu voz cuando estás lejos del micrófono.</small>
+                    </span>
+                  </label>
+                </div>
+                <p className="card-hint">
+                  Al conectar o quitar el set de audio, XARMAN se reconecta solo y sigue
+                  escuchando, sin reiniciar la app. Para cambiar el volumen o el micrófono
+                  predeterminado de Windows: Configuración → Sistema → Sonido → Entrada.
+                </p>
               </section>
 
               <section className="settings-card">

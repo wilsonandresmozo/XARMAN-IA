@@ -31,7 +31,7 @@ import {
   speakLocal,
   type PlaybackHandle,
 } from "./lib/audio";
-import { VoiceCapture } from "./lib/voiceCapture";
+import { VoiceCapture, micConfigFrom } from "./lib/voiceCapture";
 import {
   buildVoiceAck,
   classifyConfirmation,
@@ -875,8 +875,9 @@ export default function App() {
   // Voz: push-to-talk (botón o Ctrl+Espacio) + manos libres con VAD
   // -------------------------------------------------------------------------
   const getCapture = useCallback(async (): Promise<VoiceCapture> => {
+    const config = micConfigFrom(viewRef.current?.settings);
     if (!captureRef.current) captureRef.current = new VoiceCapture();
-    await captureRef.current.ensureStarted();
+    await captureRef.current.ensureStarted(config);
     return captureRef.current;
   }, []);
 
@@ -1169,6 +1170,14 @@ export default function App() {
   // Manos libres: VAD siempre activo mientras no se grabe manualmente ni haya modales,
   // para poder interrumpir (barge-in) mientras XARMAN piensa, ejecuta o habla.
   const canListenVad = handsFree && !loading && !recording && !settingsOpen && !permission;
+  const micSetupKey = [
+    view?.settings.mic_device_id ?? "",
+    view?.settings.mic_device_label ?? "",
+    view?.settings.mic_echo_cancellation !== false,
+    view?.settings.mic_noise_suppression !== false,
+    view?.settings.mic_auto_gain !== false,
+    view?.settings.mic_sensitivity ?? 5,
+  ].join("|");
 
   useEffect(() => {
     let cancelled = false;
@@ -1182,6 +1191,15 @@ export default function App() {
         if (cancelled) return;
         bargeInRef.current = false;
         capture.startVad({
+          onStreamReset: () => {
+            // Se cambió o reconectó el micrófono (p. ej. set desconectado): seguimos escuchando.
+            bargeInRef.current = false;
+            if (!manualWantedRef.current) {
+              setActivity((p) =>
+                p === "listening" ? (busyRef.current ? "thinking" : "idle") : p,
+              );
+            }
+          },
           onSpeechStart: () => {
             const speakingNow = audioPlayingRef.current || activityRef.current === "speaking";
             const working = busyRef.current;
@@ -1238,7 +1256,7 @@ export default function App() {
               }
             })();
           },
-        });
+        }, { sensitivity: viewRef.current?.settings.mic_sensitivity ?? 5 });
       } catch {
         if (cancelled) return;
         setHandsFree(false);
@@ -1255,6 +1273,7 @@ export default function App() {
     analyzeWav,
     canListenVad,
     getCapture,
+    micSetupKey,
     processVadText,
     showToast,
     speakNotUnderstood,

@@ -21,6 +21,12 @@ export interface AppSettings {
   local_tts_voice: string;
   speaker_id_enabled: boolean;
   speaker_threshold: number;
+  mic_device_id: string;
+  mic_device_label: string;
+  mic_sensitivity: number;
+  mic_echo_cancellation: boolean;
+  mic_noise_suppression: boolean;
+  mic_auto_gain: boolean;
 }
 
 export interface SpeakerStatus {
