@@ -712,6 +712,29 @@ function Invoke-DesktopAction([string]$ActionName, [hashtable]$ArgsMap) {
       }
     }
 
+    'media' {
+      $act = (Arg-Str 'action' '').ToLowerInvariant()
+      $vk = 0
+      $label = ''
+      switch ($act) {
+        'play_pause' { $vk = 0xB3; $label = 'Reproducir/Pausar' }
+        'pause' { $vk = 0xB3; $label = 'Pausar' }
+        'resume' { $vk = 0xB3; $label = 'Reanudar' }
+        'next' { $vk = 0xB0; $label = 'Siguiente cancion' }
+        'next_track' { $vk = 0xB0; $label = 'Siguiente cancion' }
+        'previous' { $vk = 0xB1; $label = 'Cancion anterior' }
+        'prev' { $vk = 0xB1; $label = 'Cancion anterior' }
+        'stop' { $vk = 0xB2; $label = 'Detener musica' }
+        'mute' { $vk = 0xAD; $label = 'Silenciar' }
+        'volume_up' { $vk = 0xAF; $label = 'Subir volumen' }
+        'volume_down' { $vk = 0xAE; $label = 'Bajar volumen' }
+        default { throw "Accion multimedia no valida: $act" }
+      }
+      [XD]::TapVk([byte]$vk)
+      Start-Sleep -Milliseconds 60
+      return @{ ok = $true; media = $act; message = "Tecla multimedia: $label" }
+    }
+
     'navigate_window' {
       $selector = Arg-Str 'window' (Arg-Str 'target' '')
       $index = Arg-Int 'index' 1

@@ -47,6 +47,10 @@ export interface AppSettings {
   mic_echo_cancellation: boolean;
   mic_noise_suppression: boolean;
   mic_auto_gain: boolean;
+  /// Control remoto desde el celular en la red local (PWA con HTTPS propio)
+  remote_enabled: boolean;
+  /// Responder también con voz en el celular cuando la orden viene del celular
+  remote_tts_phone: boolean;
 }
 
 export interface SpeakerStatus {
@@ -127,6 +131,8 @@ export function defaultSettings(): AppSettings {
     mic_echo_cancellation: true,
     mic_noise_suppression: true,
     mic_auto_gain: true,
+    remote_enabled: false,
+    remote_tts_phone: true,
   };
 }
 
@@ -199,6 +205,8 @@ export function normalizeSettings(input: Partial<AppSettings> | null | undefined
     mic_echo_cancellation: src.mic_echo_cancellation !== false,
     mic_noise_suppression: src.mic_noise_suppression !== false,
     mic_auto_gain: src.mic_auto_gain !== false,
+    remote_enabled: src.remote_enabled === true,
+    remote_tts_phone: src.remote_tts_phone !== false,
   };
 }
 

@@ -7,6 +7,7 @@ import type {
   PermissionDecision,
   PermissionRequest,
   ProviderId,
+  RemoteInfo,
   SecretStatus,
   SettingsView,
   SpeakerCheck,
@@ -128,6 +129,18 @@ export const api = {
     }),
   downloadSpeakerModel: () =>
     request<{ speaker: SpeakerStatus }>("/api/voice/speaker/model", {
+      method: "POST",
+    }),
+  getRemoteInfo: () => request<RemoteInfo>("/api/remote/info"),
+  newRemoteCode: () =>
+    request<RemoteInfo>("/api/remote/new-code", { method: "POST" }),
+  deleteRemoteDevice: (id: string) =>
+    request<RemoteInfo>(`/api/remote/devices/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
+  getRemoteFirewall: () => request<{ allowed: boolean }>("/api/remote/firewall"),
+  allowRemoteFirewall: () =>
+    request<{ ok: boolean; allowed: boolean; error?: string }>("/api/remote/firewall", {
       method: "POST",
     }),
   pushLiveState: (payload: {

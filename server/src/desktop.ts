@@ -623,6 +623,37 @@ export async function keyboardActionText(args: Record<string, unknown>): Promise
   return res.message;
 }
 
+// ---------------------------------------------------------------------------
+// media: teclas multimedia globales (música en YouTube, Spotify, etc.)
+// ---------------------------------------------------------------------------
+
+interface MediaResult extends AgentResultBase {
+  media: string;
+  message: string;
+}
+
+const MEDIA_ACTIONS: Record<string, string> = {
+  play_pause: "play_pause",
+  pause: "play_pause",
+  resume: "play_pause",
+  next: "next",
+  next_track: "next",
+  previous: "previous",
+  prev: "previous",
+  stop: "stop",
+  mute: "mute",
+  volume_up: "volume_up",
+  volume_down: "volume_down",
+};
+
+/** Envía una tecla multimedia del sistema (siguiente, pausa, volumen…). */
+export async function mediaAction(action: string): Promise<{ ok: boolean; message: string }> {
+  const act = MEDIA_ACTIONS[String(action ?? "").trim().toLowerCase()];
+  if (!act) throw new Error(`Acción multimedia no válida: '${action}'.`);
+  const res = await runAgent<MediaResult>("media", { action: act }, 10_000);
+  return { ok: true, message: res.message || "Tecla multimedia enviada." };
+}
+
 export function resetCycleState(): void {
   cycleState = null;
 }

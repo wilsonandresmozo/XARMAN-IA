@@ -15,6 +15,16 @@ import {
   type PermissionDecision,
 } from "./events";
 import {
+  allowFirewallRule,
+  firewallRuleExists,
+  getRemoteInfo,
+  revokeRemoteDevice,
+  rotatePairCode,
+  stopRemoteServers,
+  syncRemote,
+  type RemoteHost,
+} from "./remote";
+import {
   deleteVoiceprint,
   enrollSpeaker,
   ensureSpeakerModel,
@@ -124,6 +134,23 @@ function scheduleIdleShutdown(): void {
     shutdown();
   }, IDLE_SHUTDOWN_MS);
 }
+
+const remoteHost: RemoteHost = {
+  appVersion: APP_VERSION,
+  isBusy: () => busy,
+  runExclusive: async (text: string) => {
+    if (busy) throw new Error("XARMAN ya está procesando una tarea, señor. Espera o pulsa Detener.");
+    busy = true;
+    try {
+      return await sendMessage(store, text);
+    } finally {
+      busy = false;
+    }
+  },
+  getLiveState: () => orbLiveState,
+  cancelShutdownTimer,
+  scheduleIdleShutdown,
+};
 
 function sendJson(res: ServerResponse, status: number, data: unknown): void {
   const body = JSON.stringify(data);
@@ -581,7 +608,36 @@ async function handleApi(
     store.settings = normalizeSettings(body);
     store.saveSettings();
     if (!wasSpeakerOn && store.settings.speaker_id_enabled) warmupSpeaker(store);
+    await syncRemote(store, remoteHost);
     sendJson(res, 200, store.settings);
+    return;
+  }
+
+  if (pathname === "/api/remote/info" && method === "GET") {
+    sendJson(res, 200, await getRemoteInfo(store));
+    return;
+  }
+
+  if (pathname === "/api/remote/new-code" && method === "POST") {
+    rotatePairCode();
+    sendJson(res, 200, await getRemoteInfo(store));
+    return;
+  }
+
+  if (pathname.startsWith("/api/remote/devices/") && method === "DELETE") {
+    const id = decodeURIComponent(pathname.slice("/api/remote/devices/".length));
+    if (!revokeRemoteDevice(store, id)) throw new HttpError(404, "Dispositivo no encontrado.");
+    sendJson(res, 200, await getRemoteInfo(store));
+    return;
+  }
+
+  if (pathname === "/api/remote/firewall" && method === "GET") {
+    sendJson(res, 200, { allowed: await firewallRuleExists() });
+    return;
+  }
+
+  if (pathname === "/api/remote/firewall" && method === "POST") {
+    sendJson(res, 200, await allowFirewallRule());
     return;
   }
 
@@ -911,6 +967,10 @@ server.listen(PORT, HOST, () => {
   warmupSpeaker(store);
   // Deja listo el agente de escritorio persistente (ventanas, UIA, OCR, ratón/teclado).
   warmupDesktopAgent();
+  // Control remoto desde el celular (solo si está activado en Ajustes).
+  void syncRemote(store, remoteHost).catch((error) => {
+    console.error("[Xarman] Control remoto:", error);
+  });
   if (!NO_OPEN) {
     // Principal + ventanita mini siempre encima; launchWindows evita que los
     // dos lanzamientos de Edge compitan y deja la mini abierta al final.
@@ -937,6 +997,7 @@ server.listen(PORT, HOST, () => {
 
 function shutdown(): void {
   cancelShutdownTimer();
+  void stopRemoteServers();
   try {
     localSpeaker.dispose();
   } catch {

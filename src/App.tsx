@@ -364,6 +364,8 @@ export default function App() {
           setActivity((prev) => (prev === "acting" ? "thinking" : prev));
         } else if (event.kind === "error") {
           setActivity("error");
+        } else if (event.kind === "done") {
+          setActivity((prev) => (prev === "thinking" || prev === "acting" ? "idle" : prev));
         }
       },
     });

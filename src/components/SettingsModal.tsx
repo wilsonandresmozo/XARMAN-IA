@@ -10,6 +10,7 @@ import {
   RefreshCw,
   Save,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   Square,
   Trash2,
@@ -31,6 +32,7 @@ import type {
   AuditEntry,
   MemoryData,
   ProviderId,
+  RemoteInfo,
   SettingsView,
 } from "../lib/types";
 
@@ -128,6 +130,12 @@ export default function SettingsModal({
   const [micTestError, setMicTestError] = useState<string | null>(null);
   const micMonitorRef = useRef<MicMonitor | null>(null);
 
+  // Control remoto desde el celular
+  const [remoteInfo, setRemoteInfo] = useState<RemoteInfo | null>(null);
+  const [remoteLoading, setRemoteLoading] = useState(false);
+  const [remoteError, setRemoteError] = useState<string | null>(null);
+  const [remoteBusy, setRemoteBusy] = useState(false);
+
   useEffect(() => {
     if (!open) {
       previewAudioRef.current?.stop();
@@ -206,6 +214,84 @@ export default function SettingsModal({
       return match ? { ...d, mic_device_id: match.deviceId, mic_device_label: match.label } : d;
     });
   }, [open, tab, micDevices]);
+
+  // Estado del servidor de control remoto (QR, código, celulares emparejados)
+  useEffect(() => {
+    if (!open || tab !== "settings" || !view.settings.remote_enabled) {
+      if (!open) setRemoteInfo(null);
+      return;
+    }
+    let cancelled = false;
+    const load = async (silent: boolean) => {
+      if (!silent) setRemoteLoading(true);
+      try {
+        const info = await api.getRemoteInfo();
+        if (!cancelled) {
+          setRemoteInfo(info);
+          setRemoteError(null);
+        }
+      } catch (e) {
+        if (!cancelled && !silent) setRemoteError(errorMessage(e));
+      } finally {
+        if (!cancelled && !silent) setRemoteLoading(false);
+      }
+    };
+    void load(false);
+    const timer = window.setInterval(() => void load(true), 4000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [open, tab, view.settings.remote_enabled]);
+
+  async function refreshRemoteInfo() {
+    try {
+      setRemoteInfo(await api.getRemoteInfo());
+      setRemoteError(null);
+    } catch (e) {
+      setRemoteError(errorMessage(e));
+    }
+  }
+
+  async function handleNewRemoteCode() {
+    setRemoteBusy(true);
+    try {
+      setRemoteInfo(await api.newRemoteCode());
+      onToast("Código de emparejamiento nuevo generado.");
+    } catch (e) {
+      onToast(errorMessage(e));
+    } finally {
+      setRemoteBusy(false);
+    }
+  }
+
+  async function handleDeleteRemoteDevice(id: string) {
+    if (!window.confirm("¿Desemparejar este celular? Tendrás que volver a escribir el código.")) {
+      return;
+    }
+    setRemoteBusy(true);
+    try {
+      setRemoteInfo(await api.deleteRemoteDevice(id));
+      onToast("Celular desemparejado.");
+    } catch (e) {
+      onToast(errorMessage(e));
+    } finally {
+      setRemoteBusy(false);
+    }
+  }
+
+  async function handleAllowFirewall() {
+    setRemoteBusy(true);
+    try {
+      const res = await api.allowRemoteFirewall();
+      if (res.ok) onToast("Firewall: XARMAN permitido en la red local ✓");
+      else onToast(res.error || "No se pudo modificar el Firewall de Windows.");
+    } catch (e) {
+      onToast(errorMessage(e));
+    } finally {
+      setRemoteBusy(false);
+    }
+  }
 
   async function refreshMicDevices(requestPermission = false) {
     setMicDevicesLoading(true);
@@ -1386,6 +1472,215 @@ export default function SettingsModal({
                   silencio) o <strong>duda</strong> (te pregunta «¿Te refieres a mí, señor?» antes
                   de hacer nada). Las frases ignoradas no se guardan ni salen de tu PC.
                 </p>
+              </section>
+
+              <section className="settings-card span-2">
+                <div className="card-title">
+                  <Smartphone size={16} /> Control remoto desde el celular
+                </div>
+                <label className="toggle-row">
+                  <input
+                    type="checkbox"
+                    checked={draft.remote_enabled === true}
+                    onChange={(e) => setDraft({ ...draft, remote_enabled: e.target.checked })}
+                  />
+                  <span>
+                    <strong>Activar control remoto en la red local (Wi-Fi de casa)</strong>
+                    <small>
+                      Sirve la misma esfera en el celular (app web instalable): órdenes por voz o
+                      texto y botones de música (⏮ ⏯ ⏭, volumen). Solo funciona con el PC
+                      encendido y en la misma red Wi-Fi; no usa Bluetooth ni abre puertos a
+                      internet. Marca la casilla y pulsa «Guardar ajustes».
+                    </small>
+                  </span>
+                </label>
+                <label className="toggle-row">
+                  <input
+                    type="checkbox"
+                    checked={draft.remote_tts_phone !== false}
+                    disabled={!draft.remote_enabled}
+                    onChange={(e) => setDraft({ ...draft, remote_tts_phone: e.target.checked })}
+                  />
+                  <span>
+                    <strong>XARMAN responde con voz en el celular</strong>
+                    <small>
+                      Las respuestas a órdenes enviadas desde el celular se escuchan en el
+                      celular además de mostrarse en texto (en el PC no habla para no tapar la
+                      música).
+                    </small>
+                  </span>
+                </label>
+
+                {!view.settings.remote_enabled ? (
+                  <p className="card-hint">
+                    Actívalo y pulsa «Guardar ajustes» para iniciar el servidor remoto y mostrar
+                    aquí el código de emparejamiento y el QR para tu celular.
+                  </p>
+                ) : remoteLoading && !remoteInfo ? (
+                  <p className="card-hint">
+                    <Loader2 size={12} className="spin" /> Preparando servidor remoto y
+                    certificados locales…
+                  </p>
+                ) : remoteError ? (
+                  <p className="card-hint speaker-bad">{remoteError}</p>
+                ) : remoteInfo ? (
+                  <div className="remote-panel">
+                    <div className="remote-panel-head">
+                      <span className={`status-pill ${remoteInfo.running ? "ok" : "off"}`}>
+                        {remoteInfo.running ? "Servidor remoto activo" : "Servidor remoto detenido"}
+                      </span>
+                      {remoteInfo.lan_ip && (
+                        <span className="remote-label">IP local del PC: {remoteInfo.lan_ip}</span>
+                      )}
+                    </div>
+                    {remoteInfo.errors.http && (
+                      <p className="card-hint speaker-bad">HTTP: {remoteInfo.errors.http}</p>
+                    )}
+                    {remoteInfo.errors.tls && (
+                      <p className="card-hint speaker-bad">HTTPS: {remoteInfo.errors.tls}</p>
+                    )}
+                    {remoteInfo.errors.https && (
+                      <p className="card-hint speaker-bad">HTTPS: {remoteInfo.errors.https}</p>
+                    )}
+                    {remoteInfo.lan_ip ? (
+                      <>
+                        <div className="remote-panel-grid">
+                          <div className="remote-qr-box">
+                            {remoteInfo.qr_data_url ? (
+                              <img
+                                className="remote-qr-img"
+                                src={remoteInfo.qr_data_url}
+                                alt="Código QR para conectar el celular"
+                              />
+                            ) : (
+                              <span className="card-hint">Generando QR…</span>
+                            )}
+                            <span className="remote-qr-caption">
+                              Escanéalo con la cámara del Xiaomi
+                            </span>
+                          </div>
+                          <div className="remote-info-col">
+                            <div className="remote-code-row">
+                              <div>
+                                <span className="remote-label">Código de emparejamiento</span>
+                                <strong className="remote-code">{remoteInfo.pair_code}</strong>
+                                <small className="remote-expiry">
+                                  Vence{" "}
+                                  {new Date(remoteInfo.pair_expires_at).toLocaleTimeString(
+                                    "es-CO",
+                                    { hour: "2-digit", minute: "2-digit" },
+                                  )}
+                                </small>
+                              </div>
+                              <button
+                                type="button"
+                                className="btn small secondary"
+                                disabled={remoteBusy}
+                                onClick={() => void handleNewRemoteCode()}
+                              >
+                                <RefreshCw size={14} /> Nuevo código
+                              </button>
+                            </div>
+                            <ol className="remote-steps">
+                              <li>
+                                <strong>Instala el certificado en el celular (solo la primera vez):</strong>{" "}
+                                abre en Chrome <code>{remoteInfo.ca_crt_url}</code> y luego en el
+                                Xiaomi ve a Ajustes → Seguridad y privacidad → Cifrado y
+                                credenciales → Instalar un certificado → Certificado de CA → elige{" "}
+                                <code>XARMAN-Local-CA.crt</code>.
+                              </li>
+                              <li>
+                                <strong>Escanea el QR</strong> o abre{" "}
+                                <code>{remoteInfo.https_url}</code> y escribe el código de 6
+                                dígitos. El QR abre una guía paso a paso para el Xiaomi.
+                              </li>
+                              <li>
+                                En Chrome: menú ⋮ → <strong>Agregar a pantalla de inicio</strong>{" "}
+                                para tener la esfera como app.
+                              </li>
+                            </ol>
+                            <div className="remote-url-row">
+                              <span className="remote-label">Enlace seguro (HTTPS, con voz)</span>
+                              <code className="remote-url">{remoteInfo.https_url}</code>
+                            </div>
+                            <div className="remote-url-row">
+                              <span className="remote-label">
+                                Enlace de configuración / respaldo (HTTP, sin micrófono en el
+                                navegador)
+                              </span>
+                              <code className="remote-url">{remoteInfo.setup_url}</code>
+                            </div>
+                          </div>
+                        </div>
+                        <div className="remote-devices">
+                          <div className="remote-devices-head">
+                            <span className="remote-label">
+                              Celulares emparejados ({remoteInfo.devices.length})
+                            </span>
+                            <button
+                              type="button"
+                              className="btn small ghost"
+                              disabled={remoteBusy}
+                              onClick={() => void refreshRemoteInfo()}
+                            >
+                              <RefreshCw size={13} /> Actualizar
+                            </button>
+                          </div>
+                          {remoteInfo.devices.length === 0 ? (
+                            <p className="card-hint">Todavía no hay ningún celular emparejado.</p>
+                          ) : (
+                            remoteInfo.devices.map((device) => (
+                              <div className="remote-device-row" key={device.id}>
+                                <div>
+                                  <strong>{device.name}</strong>
+                                  <small>
+                                    Emparejado{" "}
+                                    {new Date(device.created_at).toLocaleDateString("es-CO")} ·
+                                    último uso{" "}
+                                    {device.last_seen_at
+                                      ? new Date(device.last_seen_at).toLocaleString("es-CO")
+                                      : "—"}
+                                  </small>
+                                </div>
+                                <button
+                                  type="button"
+                                  className="btn small ghost danger-text"
+                                  disabled={remoteBusy}
+                                  onClick={() => void handleDeleteRemoteDevice(device.id)}
+                                  title="Desemparejar celular"
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              </div>
+                            ))
+                          )}
+                        </div>
+                      </>
+                    ) : (
+                      <p className="card-hint speaker-bad">
+                        No se encontró una red Wi-Fi o Ethernet local. Conecta el PC al Wi-Fi de
+                        casa para obtener la dirección del celular.
+                      </p>
+                    )}
+                    <details className="remote-firewall">
+                      <summary className="card-hint">
+                        ¿El celular no logra conectarse? Permitir XARMAN en el Firewall de Windows
+                      </summary>
+                      <p className="card-hint">
+                        Pide permisos de administrador una sola vez y abre solo los puertos
+                        4766/4767 para equipos de tu red local.
+                      </p>
+                      <button
+                        type="button"
+                        className="btn small secondary"
+                        disabled={remoteBusy}
+                        onClick={() => void handleAllowFirewall()}
+                      >
+                        <ShieldCheck size={14} /> Permitir en Firewall de Windows
+                      </button>
+                    </details>
+                  </div>
+                ) : null}
               </section>
 
               <section className="settings-card span-2">

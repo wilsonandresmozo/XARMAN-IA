@@ -27,6 +27,8 @@ export interface AppSettings {
   mic_echo_cancellation: boolean;
   mic_noise_suppression: boolean;
   mic_auto_gain: boolean;
+  remote_enabled: boolean;
+  remote_tts_phone: boolean;
 }
 
 export interface SpeakerStatus {
@@ -44,6 +46,31 @@ export interface SpeakerCheck {
   similarity?: number;
   duration?: number;
   threshold?: number;
+}
+
+export interface RemoteDeviceInfo {
+  id: string;
+  name: string;
+  created_at: string;
+  last_seen_at: string;
+}
+
+export interface RemoteInfo {
+  enabled: boolean;
+  running: boolean;
+  http_port: number;
+  https_port: number;
+  lan_ip: string | null;
+  http_url: string | null;
+  https_url: string | null;
+  setup_url: string | null;
+  ca_crt_url: string | null;
+  ca_cer_url: string | null;
+  pair_code: string;
+  pair_expires_at: number;
+  qr_data_url: string | null;
+  devices: RemoteDeviceInfo[];
+  errors: { http: string | null; https: string | null; tls: string | null };
 }
 
 export interface ProviderPreset {
