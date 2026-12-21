@@ -24,6 +24,7 @@ import {
   syncRemote,
   type RemoteHost,
 } from "./remote";
+import { stopPcSpeech } from "./pcSpeech";
 import {
   deleteVoiceprint,
   enrollSpeaker,
@@ -998,6 +999,11 @@ server.listen(PORT, HOST, () => {
 function shutdown(): void {
   cancelShutdownTimer();
   void stopRemoteServers();
+  try {
+    stopPcSpeech();
+  } catch {
+    /* ignorar */
+  }
   try {
     localSpeaker.dispose();
   } catch {

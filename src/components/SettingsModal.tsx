@@ -1497,16 +1497,31 @@ export default function SettingsModal({
                 <label className="toggle-row">
                   <input
                     type="checkbox"
-                    checked={draft.remote_tts_phone !== false}
+                    checked={draft.remote_tts_pc !== false}
+                    disabled={!draft.remote_enabled}
+                    onChange={(e) => setDraft({ ...draft, remote_tts_pc: e.target.checked })}
+                  />
+                  <span>
+                    <strong>XARMAN responde con voz en el PC (altavoces)</strong>
+                    <small>
+                      Las respuestas a órdenes enviadas desde el celular se escuchan en los
+                      altavoces del PC, igual que si le hablaras allí; la orden y la respuesta
+                      también aparecen en el chat del PC.
+                    </small>
+                  </span>
+                </label>
+                <label className="toggle-row">
+                  <input
+                    type="checkbox"
+                    checked={draft.remote_tts_phone === true}
                     disabled={!draft.remote_enabled}
                     onChange={(e) => setDraft({ ...draft, remote_tts_phone: e.target.checked })}
                   />
                   <span>
-                    <strong>XARMAN responde con voz en el celular</strong>
+                    <strong>XARMAN responde también con voz en el celular</strong>
                     <small>
-                      Las respuestas a órdenes enviadas desde el celular se escuchan en el
-                      celular además de mostrarse en texto (en el PC no habla para no tapar la
-                      música).
+                      Además de la voz del PC, el celular reproduce la respuesta (déjalo
+                      desactivado si estás con música o no quieres doble voz).
                     </small>
                   </span>
                 </label>

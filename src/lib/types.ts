@@ -28,6 +28,7 @@ export interface AppSettings {
   mic_noise_suppression: boolean;
   mic_auto_gain: boolean;
   remote_enabled: boolean;
+  remote_tts_pc: boolean;
   remote_tts_phone: boolean;
 }
 

@@ -228,6 +228,17 @@ export default function RemoteApp() {
   const [transcribing, setTranscribing] = useState(false);
   const [recSeconds, setRecSeconds] = useState(0);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [showInstallHelp, setShowInstallHelp] = useState(false);
+  const [isStandalone, setIsStandalone] = useState(() => {
+    try {
+      return (
+        window.matchMedia?.("(display-mode: standalone)").matches ||
+        Boolean((navigator as unknown as { standalone?: boolean }).standalone)
+      );
+    } catch {
+      return false;
+    }
+  });
 
   const messageIdRef = useRef(1);
   const sendingRef = useRef(false);
@@ -371,7 +382,19 @@ export default function RemoteApp() {
       setInstallPrompt(event as BeforeInstallPromptEvent);
     };
     window.addEventListener("beforeinstallprompt", onPrompt);
-    return () => window.removeEventListener("beforeinstallprompt", onPrompt);
+    const media = window.matchMedia?.("(display-mode: standalone)");
+    const onDisplayMode = () => {
+      try {
+        setIsStandalone(Boolean(media?.matches));
+      } catch {
+        /* ignorar */
+      }
+    };
+    media?.addEventListener?.("change", onDisplayMode);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", onPrompt);
+      media?.removeEventListener?.("change", onDisplayMode);
+    };
   }, []);
 
   useEffect(() => {
@@ -881,19 +904,6 @@ export default function RemoteApp() {
             {connected ? <Wifi size={13} /> : <WifiOff size={13} />}
             {sseConnected ? "EN VIVO" : connected ? "CONECTADO" : "SIN RED"}
           </span>
-          {installPrompt && (
-            <button
-              type="button"
-              className="remote-icon-btn"
-              title="Instalar en pantalla de inicio"
-              onClick={() => {
-                void installPrompt.prompt();
-                setInstallPrompt(null);
-              }}
-            >
-              <Download size={16} />
-            </button>
-          )}
           <button
             type="button"
             className="remote-icon-btn"
@@ -912,6 +922,77 @@ export default function RemoteApp() {
         </span>
         <span className="remote-app-version">PC v{me.app_version}</span>
       </div>
+
+      {!isStandalone && (
+        <div className="remote-install-row">
+          {installPrompt ? (
+            <button
+              type="button"
+              className="remote-install-btn"
+              onClick={() => {
+                const prompt = installPrompt;
+                setInstallPrompt(null);
+                void prompt
+                  .prompt()
+                  .then(() => prompt.userChoice)
+                  .catch(() => undefined);
+              }}
+            >
+              <Download size={15} /> Instalar XARMAN en el celular
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="remote-install-hint"
+              onClick={() => setShowInstallHelp(true)}
+            >
+              <Smartphone size={14} /> ¿Cómo abrir XARMAN como app desde la pantalla de inicio?
+            </button>
+          )}
+        </div>
+      )}
+
+      {showInstallHelp && (
+        <div
+          className="remote-sheet-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setShowInstallHelp(false);
+          }}
+        >
+          <div className="remote-sheet" role="dialog" aria-modal="true">
+            <h2>Dejar XARMAN en la pantalla de inicio</h2>
+            <ol>
+              <li>
+                Abre esta misma página en <strong>Chrome</strong> (si la ves en el navegador de
+                Xiaomi, copia la dirección y pégala en Chrome).
+              </li>
+              <li>
+                Toca el menú <strong>⋮</strong> arriba a la derecha en Chrome.
+              </li>
+              <li>
+                Elige <strong>«Instalar app»</strong> o{" "}
+                <strong>«Agregar a pantalla de inicio»</strong> (puede estar en «Añadir a…»).
+              </li>
+              <li>
+                Confirma con el nombre <strong>XARMAN</strong>. Aparecerá el icono con la esfera
+                en tu pantalla de inicio; al tocarlo se abre directo como app.
+              </li>
+            </ol>
+            <p className="remote-note">
+              Si Chrome no muestra «Instalar app», usa «Agregar a pantalla de inicio»: también
+              crea el acceso directo. En algunos Xiaomi el icono se agrega en la última página
+              de la pantalla de inicio o dentro de la carpeta de Chrome.
+            </p>
+            <button
+              type="button"
+              className="remote-btn primary"
+              onClick={() => setShowInstallHelp(false)}
+            >
+              Entendido
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="remote-orb-wrap">
         <HudCanvas state={orbActivity} />

@@ -491,6 +491,101 @@ button:disabled {
   color: var(--muted);
 }
 
+.remote-install-row {
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: center;
+}
+
+.remote-install-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 34px;
+  border-radius: 12px;
+  border: 1px solid rgba(45, 255, 176, 0.4);
+  background: rgba(45, 255, 176, 0.12);
+  color: var(--green);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  box-shadow: 0 0 16px rgba(45, 255, 176, 0.12);
+}
+
+.remote-install-hint {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 30px;
+  border-radius: 10px;
+  border: 1px dashed rgba(0, 212, 255, 0.24);
+  background: rgba(4, 15, 30, 0.55);
+  color: var(--cyan-soft);
+  font-size: 11px;
+  padding: 4px 10px;
+  text-align: center;
+}
+
+.remote-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(1, 6, 14, 0.72);
+  backdrop-filter: blur(4px);
+}
+
+.remote-sheet {
+  width: 100%;
+  max-width: 440px;
+  max-height: 86dvh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 16px calc(16px + env(safe-area-inset-bottom));
+  border-radius: 22px;
+  border: 1px solid var(--line);
+  background: rgba(5, 16, 32, 0.98);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+}
+
+.remote-sheet h2 {
+  margin: 0;
+  font-size: 16px;
+  letter-spacing: 0.03em;
+  color: #f1fdff;
+}
+
+.remote-sheet ol {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.remote-sheet strong {
+  color: var(--text);
+}
+
+.remote-sheet .remote-note {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #6f8aa1;
+}
+
 .remote-orb-wrap {
   position: relative;
   flex: 1 1 220px;

@@ -8,7 +8,8 @@ import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 
 import forge from "node-forge";
 import QRCode from "qrcode";
 import { cancelCurrentRun } from "./agent";
-import { addSseClient, removeSseClient } from "./events";
+import { addSseClient, broadcast, removeSseClient } from "./events";
+import { speakOnPc, stopPcSpeech } from "./pcSpeech";
 import type { Store } from "./state";
 import { transcribeAudio, synthesizeSpeech } from "./voice";
 import { mediaAction } from "./desktop";
@@ -1036,7 +1037,7 @@ async function handleRemoteRequest(
       device: publicDevice(device),
       app_version: host.appVersion,
       secure: protocol === "https",
-      tts_phone: store.settings.remote_tts_phone !== false && store.settings.voice_enabled !== false,
+      tts_phone: store.settings.remote_tts_phone === true && store.settings.voice_enabled !== false,
       voice_enabled: store.settings.voice_enabled !== false,
       wake_word: store.settings.wake_word || "Xarman",
     });
@@ -1059,7 +1060,7 @@ async function handleRemoteRequest(
       wakeWord: live.wakeWord || "Xarman",
       device: publicDevice(device),
       app_version: host.appVersion,
-      tts_phone: store.settings.remote_tts_phone !== false && store.settings.voice_enabled !== false,
+      tts_phone: store.settings.remote_tts_phone === true && store.settings.voice_enabled !== false,
       updatedAt: Date.now(),
     });
     return;
@@ -1102,17 +1103,51 @@ async function handleRemoteRequest(
     if (host.isBusy()) {
       throw new RemoteHttpError(409, "XARMAN ya está procesando una tarea, señor. Espera o pulsa Detener.");
     }
+    broadcast("remote-command", {
+      text,
+      device_name: device.name,
+      device_id: device.id,
+    });
     try {
       const reply = await host.runExclusive(text);
+      const willSpeakOnPc =
+        store.settings.remote_tts_pc !== false &&
+        store.settings.voice_enabled !== false &&
+        !reply.cancelled &&
+        Boolean(String(reply.reply ?? "").trim());
+      broadcast("remote-reply", {
+        reply: reply.reply,
+        cancelled: Boolean(reply.cancelled),
+        pc_voice: willSpeakOnPc,
+        steps: reply.steps,
+        provider: reply.provider,
+        model: reply.model,
+        device_name: device.name,
+      });
+      if (willSpeakOnPc) {
+        void speakOnPc(store, reply.reply)
+          .catch(() => false)
+          .finally(() => {
+            broadcast("remote-voice-done", { device_name: device.name });
+          });
+      }
       sendRemoteJson(res, 200, reply);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      broadcast("remote-reply", {
+        reply: "",
+        error: message,
+        cancelled: false,
+        pc_voice: false,
+        device_name: device.name,
+      });
       throw new RemoteHttpError(400, message);
     }
     return;
   }
 
   if (pathname === "/remote-api/cancel" && method === "POST") {
+    stopPcSpeech();
     const cancelled = cancelCurrentRun();
     sendRemoteJson(res, 200, { ok: true, cancelled });
     return;
@@ -1136,7 +1171,7 @@ async function handleRemoteRequest(
 
   if (pathname === "/remote-api/tts" && method === "POST") {
     const body = await readRemoteJson<{ text?: string }>(req, 20_000);
-    if (store.settings.remote_tts_phone === false || store.settings.voice_enabled === false) {
+    if (store.settings.remote_tts_phone !== true || store.settings.voice_enabled === false) {
       throw new RemoteHttpError(403, "La voz en el celular está desactivada en el PC.");
     }
     const text = String(body.text ?? "").trim().slice(0, 2000);

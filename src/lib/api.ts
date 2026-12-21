@@ -165,6 +165,18 @@ export function connectEventStream(handlers: {
   onAgentEvent: (event: AgentEvent) => void;
   onPermissionRequest: (request: PermissionRequest) => void;
   onPermissionResolved?: (payload: { id: string; reason: string }) => void;
+  /** Orden enviada desde el celular emparejado. */
+  onRemoteCommand?: (payload: { text: string; device_name?: string; device_id?: string }) => void;
+  /** Respuesta final de una orden remota (para mostrarla y hablar en el PC). */
+  onRemoteReply?: (payload: {
+    reply?: string;
+    cancelled?: boolean;
+    error?: string;
+    pc_voice?: boolean;
+    device_name?: string;
+  }) => void;
+  /** La voz del PC terminó de reproducir la respuesta remota. */
+  onRemoteVoiceDone?: () => void;
   onConnectionChange?: (connected: boolean) => void;
 }): () => void {
   const source = new EventSource(
@@ -195,6 +207,40 @@ export function connectEventStream(handlers: {
     } catch {
       /* ignorar evento malformado */
     }
+  });
+
+  source.addEventListener("remote-command", (ev) => {
+    try {
+      handlers.onRemoteCommand?.(
+        JSON.parse((ev as MessageEvent).data) as {
+          text: string;
+          device_name?: string;
+          device_id?: string;
+        },
+      );
+    } catch {
+      /* ignorar evento malformado */
+    }
+  });
+
+  source.addEventListener("remote-reply", (ev) => {
+    try {
+      handlers.onRemoteReply?.(
+        JSON.parse((ev as MessageEvent).data) as {
+          reply?: string;
+          cancelled?: boolean;
+          error?: string;
+          pc_voice?: boolean;
+          device_name?: string;
+        },
+      );
+    } catch {
+      /* ignorar evento malformado */
+    }
+  });
+
+  source.addEventListener("remote-voice-done", () => {
+    handlers.onRemoteVoiceDone?.();
   });
 
   source.onopen = () => handlers.onConnectionChange?.(true);

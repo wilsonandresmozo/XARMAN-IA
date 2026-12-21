@@ -49,6 +49,8 @@ export interface AppSettings {
   mic_auto_gain: boolean;
   /// Control remoto desde el celular en la red local (PWA con HTTPS propio)
   remote_enabled: boolean;
+  /// Responder con voz en los altavoces del PC cuando la orden viene del celular
+  remote_tts_pc: boolean;
   /// Responder también con voz en el celular cuando la orden viene del celular
   remote_tts_phone: boolean;
 }
@@ -132,7 +134,8 @@ export function defaultSettings(): AppSettings {
     mic_noise_suppression: true,
     mic_auto_gain: true,
     remote_enabled: false,
-    remote_tts_phone: true,
+    remote_tts_pc: true,
+    remote_tts_phone: false,
   };
 }
 
@@ -206,7 +209,14 @@ export function normalizeSettings(input: Partial<AppSettings> | null | undefined
     mic_noise_suppression: src.mic_noise_suppression !== false,
     mic_auto_gain: src.mic_auto_gain !== false,
     remote_enabled: src.remote_enabled === true,
-    remote_tts_phone: src.remote_tts_phone !== false,
+    remote_tts_pc: src.remote_tts_pc !== false,
+    // Migración: antes existía solo la voz en el celular (activada por defecto).
+    // Al actualizar, las respuestas remotas pasan a escucharse en el PC salvo que
+    // el usuario elija explícitamente la voz del celular.
+    remote_tts_phone:
+      src.remote_tts_pc === undefined
+        ? false
+        : src.remote_tts_phone === true,
   };
 }
 

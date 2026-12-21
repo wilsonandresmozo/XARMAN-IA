@@ -326,6 +326,51 @@ export default function App() {
       onPermissionRequest: (request) => setPermission(request),
       onPermissionResolved: (payload) =>
         setPermission((prev) => (prev && prev.id === payload.id ? null : prev)),
+      onRemoteCommand: (payload) => {
+        const text = String(payload.text ?? "").trim();
+        if (!text) return;
+        setMessages((prev) => [
+          ...prev.slice(-39),
+          {
+            id: `remote-user-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            role: "user",
+            content: text,
+            ts: Date.now(),
+            meta: payload.device_name ? `Celular · ${payload.device_name}` : "Celular",
+          },
+        ]);
+      },
+      onRemoteReply: (payload) => {
+        if (payload.error) {
+          showToast(`Celular: ${payload.error}`);
+          setActivity((prev) => (prev === "thinking" || prev === "acting" ? "idle" : prev));
+          return;
+        }
+        const reply = String(payload.reply ?? "").trim();
+        if (payload.cancelled || !reply) return;
+        setMessages((prev) => [
+          ...prev.slice(-39),
+          {
+            id: `remote-assistant-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            role: "assistant",
+            content: reply,
+            ts: Date.now(),
+            meta: "Celular",
+          },
+        ]);
+        if (payload.pc_voice) {
+          // El backend reproduce la voz en los altavoces del PC de forma nativa
+          // (funciona aunque la ventana esté minimizada o sin interacción).
+          setActivity("speaking");
+        } else {
+          setActivity((prev) => (prev === "thinking" || prev === "acting" ? "idle" : prev));
+        }
+      },
+      onRemoteVoiceDone: () => {
+        if (!audioPlayingRef.current) {
+          setActivity((prev) => (prev === "speaking" ? "idle" : prev));
+        }
+      },
       onAgentEvent: (event) => {
         if (event.kind === "status" && event.status === "thinking") {
           setActivity("thinking");
