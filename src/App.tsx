@@ -371,6 +371,23 @@ export default function App() {
           setActivity((prev) => (prev === "speaking" ? "idle" : prev));
         }
       },
+      onGuardianTamper: () => {
+        setActivity("error");
+        setMessages((prev) => [
+          ...prev.slice(-39),
+          {
+            id: `guardian-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            role: "assistant",
+            content:
+              "¡Me estás tocando sin autorización! ¡Señor, me están tocando sin autorización! ¡Tú no eres mi dueño! ¡Jajajajaja!",
+            ts: Date.now(),
+            meta: "Guardián",
+          },
+        ]);
+      },
+      onGuardianTamperEnd: () => {
+        setActivity((prev) => (prev === "error" ? "idle" : prev));
+      },
       onAgentEvent: (event) => {
         if (event.kind === "status" && event.status === "thinking") {
           setActivity("thinking");

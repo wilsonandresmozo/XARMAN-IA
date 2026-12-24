@@ -143,6 +143,7 @@ export const api = {
     request<{ ok: boolean; allowed: boolean; error?: string }>("/api/remote/firewall", {
       method: "POST",
     }),
+  testGuardianAlarm: () => request<{ ok: boolean }>("/api/guardian/test", { method: "POST" }),
   pushLiveState: (payload: {
     activity: string;
     awaitingCommand: boolean;
@@ -177,6 +178,10 @@ export function connectEventStream(handlers: {
   }) => void;
   /** La voz del PC terminó de reproducir la respuesta remota. */
   onRemoteVoiceDone?: () => void;
+  /** Alguien físico tocó el PC con el modo guardián activo. */
+  onGuardianTamper?: (payload: { kind?: string; detail?: string; at?: number }) => void;
+  /** Terminó la alarma del modo guardián. */
+  onGuardianTamperEnd?: () => void;
   onConnectionChange?: (connected: boolean) => void;
 }): () => void {
   const source = new EventSource(
@@ -241,6 +246,20 @@ export function connectEventStream(handlers: {
 
   source.addEventListener("remote-voice-done", () => {
     handlers.onRemoteVoiceDone?.();
+  });
+
+  source.addEventListener("guardian-tamper", (ev) => {
+    try {
+      handlers.onGuardianTamper?.(
+        JSON.parse((ev as MessageEvent).data) as { kind?: string; detail?: string; at?: number },
+      );
+    } catch {
+      handlers.onGuardianTamper?.({});
+    }
+  });
+
+  source.addEventListener("guardian-tamper-end", () => {
+    handlers.onGuardianTamperEnd?.();
   });
 
   source.onopen = () => handlers.onConnectionChange?.(true);

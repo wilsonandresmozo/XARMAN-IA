@@ -24,6 +24,7 @@ import {
   syncRemote,
   type RemoteHost,
 } from "./remote";
+import { disposeGuardian, syncGuardian, triggerGuardianAlarm } from "./guardian";
 import { stopPcSpeech } from "./pcSpeech";
 import {
   deleteVoiceprint,
@@ -610,7 +611,14 @@ async function handleApi(
     store.saveSettings();
     if (!wasSpeakerOn && store.settings.speaker_id_enabled) warmupSpeaker(store);
     await syncRemote(store, remoteHost);
+    syncGuardian(store);
     sendJson(res, 200, store.settings);
+    return;
+  }
+
+  if (pathname === "/api/guardian/test" && method === "POST") {
+    triggerGuardianAlarm(store, "test", "manual");
+    sendJson(res, 200, { ok: true });
     return;
   }
 
@@ -972,6 +980,8 @@ server.listen(PORT, HOST, () => {
   void syncRemote(store, remoteHost).catch((error) => {
     console.error("[Xarman] Control remoto:", error);
   });
+  // Modo guardián anti-tamper (si está activado en Ajustes).
+  syncGuardian(store);
   if (!NO_OPEN) {
     // Principal + ventanita mini siempre encima; launchWindows evita que los
     // dos lanzamientos de Edge compitan y deja la mini abierta al final.
@@ -1001,6 +1011,11 @@ function shutdown(): void {
   void stopRemoteServers();
   try {
     stopPcSpeech();
+  } catch {
+    /* ignorar */
+  }
+  try {
+    disposeGuardian();
   } catch {
     /* ignorar */
   }

@@ -30,6 +30,7 @@ export interface AppSettings {
   remote_enabled: boolean;
   remote_tts_pc: boolean;
   remote_tts_phone: boolean;
+  guardian_enabled: boolean;
 }
 
 export interface SpeakerStatus {

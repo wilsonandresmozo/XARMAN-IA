@@ -53,6 +53,8 @@ export interface AppSettings {
   remote_tts_pc: boolean;
   /// Responder también con voz en el celular cuando la orden viene del celular
   remote_tts_phone: boolean;
+  /// Modo guardián anti-tamper: alarma si alguien físico mueve ratón/teclado
+  guardian_enabled: boolean;
 }
 
 export interface SpeakerStatus {
@@ -136,6 +138,7 @@ export function defaultSettings(): AppSettings {
     remote_enabled: false,
     remote_tts_pc: true,
     remote_tts_phone: false,
+    guardian_enabled: false,
   };
 }
 
@@ -217,6 +220,7 @@ export function normalizeSettings(input: Partial<AppSettings> | null | undefined
       src.remote_tts_pc === undefined
         ? false
         : src.remote_tts_phone === true,
+    guardian_enabled: src.guardian_enabled === true,
   };
 }
 

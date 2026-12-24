@@ -505,8 +505,19 @@ export default function RemoteApp() {
       }
     };
     source.addEventListener("agent-event", onAgentEvent);
+    const onGuardianTamper = () => {
+      pushMessage("system", "🚨 ¡Señor, alguien está tocando el PC sin autorización! ¡Tú no eres mi dueño! ¡Jajajaja!");
+      setOrbActivity("error");
+    };
+    const onGuardianTamperEnd = () => {
+      setOrbActivity((prev) => (prev === "error" ? "idle" : prev));
+    };
+    source.addEventListener("guardian-tamper", onGuardianTamper);
+    source.addEventListener("guardian-tamper-end", onGuardianTamperEnd);
     return () => {
       source.removeEventListener("agent-event", onAgentEvent);
+      source.removeEventListener("guardian-tamper", onGuardianTamper);
+      source.removeEventListener("guardian-tamper-end", onGuardianTamperEnd);
       source.close();
       setSseConnected(false);
     };

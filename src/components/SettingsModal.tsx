@@ -135,6 +135,7 @@ export default function SettingsModal({
   const [remoteLoading, setRemoteLoading] = useState(false);
   const [remoteError, setRemoteError] = useState<string | null>(null);
   const [remoteBusy, setRemoteBusy] = useState(false);
+  const [guardianTesting, setGuardianTesting] = useState(false);
 
   useEffect(() => {
     if (!open) {
@@ -243,6 +244,18 @@ export default function SettingsModal({
       window.clearInterval(timer);
     };
   }, [open, tab, view.settings.remote_enabled]);
+
+  async function handleTestGuardian() {
+    setGuardianTesting(true);
+    try {
+      await api.testGuardianAlarm();
+      onToast("Alarma del guardián lanzada (mira la esfera roja y escucha la voz).");
+    } catch (e) {
+      onToast(errorMessage(e));
+    } finally {
+      window.setTimeout(() => setGuardianTesting(false), 1200);
+    }
+  }
 
   async function refreshRemoteInfo() {
     try {
@@ -1696,6 +1709,48 @@ export default function SettingsModal({
                     </details>
                   </div>
                 ) : null}
+              </section>
+
+              <section className="settings-card span-2">
+                <div className="card-title">
+                  <ShieldCheck size={16} /> Modo guardián (anti-tamper)
+                </div>
+                <label className="toggle-row">
+                  <input
+                    type="checkbox"
+                    checked={draft.guardian_enabled === true}
+                    onChange={(e) =>
+                      setDraft({ ...draft, guardian_enabled: e.target.checked })
+                    }
+                  />
+                  <span>
+                    <strong>
+                      Alarma si alguien mueve el mouse o toca el teclado del PC
+                    </strong>
+                    <small>
+                      Si alguien toca físicamente el PC, XARMAN se pone rojo y dice con su voz:
+                      «¡Me estás tocando sin autorización! ¡Señor, me están tocando sin
+                      autorización!» y «¡Tú no eres mi dueño! ¡Jajajajaja!». Ignora los
+                      movimientos y teclas que hace XARMAN mismo al controlar la música.
+                      Recuerda pulsar «Guardar ajustes» para activarlo; funciona mientras
+                      XARMAN esté abierto (con la ventana minimizada también).
+                    </small>
+                  </span>
+                </label>
+                <div className="field-row" style={{ alignItems: "center" }}>
+                  <button
+                    type="button"
+                    className="btn small secondary"
+                    disabled={guardianTesting}
+                    onClick={() => void handleTestGuardian()}
+                  >
+                    <ShieldCheck size={14} />{" "}
+                    {guardianTesting ? "Lanzando alarma…" : "Probar alarma ahora"}
+                  </button>
+                  <span className="card-hint">
+                    La alarma de prueba funciona aunque el modo guardián esté desactivado.
+                  </span>
+                </div>
               </section>
 
               <section className="settings-card span-2">
