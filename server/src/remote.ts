@@ -12,6 +12,8 @@ import { cancelCurrentRun } from "./agent";
 import { addSseClient, broadcast, removeSseClient } from "./events";
 import {
   GUARDIAN_PAUSE_MS,
+  authorizeGuardian,
+  guardianAlarmActive,
   isGuardianPausePhrase,
   isGuardianResumePhrase,
   pauseGuardian,
@@ -1208,6 +1210,7 @@ async function handleRemoteRequest(
     sendRemoteJson(res, 200, {
       activity,
       busy: host.isBusy(),
+      guardian_alarm: guardianAlarmActive(),
       awaitingCommand: fresh && live.awaitingCommand,
       pendingConfirm: fresh && live.pendingConfirm,
       followupActive: fresh && live.followupActive,
@@ -1257,16 +1260,28 @@ async function handleRemoteRequest(
     if (!text) throw new RemoteHttpError(400, "La orden está vacía.");
     if (text.length > 2000) throw new RemoteHttpError(400, "La orden es demasiado larga (máximo 2.000 caracteres).");
     if (isGuardianPausePhrase(text)) {
-      if (store.settings.guardian_enabled === true) {
-        pauseGuardian(Math.round(GUARDIAN_PAUSE_MS / 1000));
-        const mins = Math.round(GUARDIAN_PAUSE_MS / 60000);
-        sendDirectRemoteReply(
-          store,
-          res,
-          device,
-          text,
-          `Entendido, señor. Pauso el guardián ${mins} minutos; puede manipular el PC con calma.`,
-        );
+      if (store.settings.guardian_enabled === true || guardianAlarmActive()) {
+        const wasActive = guardianAlarmActive();
+        if (wasActive) {
+          authorizeGuardian(store, Math.round(GUARDIAN_PAUSE_MS / 1000));
+          sendDirectRemoteReply(
+            store,
+            res,
+            device,
+            text,
+            "Autorización recibida, señor. Puede manipular el PC con calma.",
+          );
+        } else {
+          pauseGuardian(Math.round(GUARDIAN_PAUSE_MS / 1000));
+          const mins = Math.round(GUARDIAN_PAUSE_MS / 60000);
+          sendDirectRemoteReply(
+            store,
+            res,
+            device,
+            text,
+            `Entendido, señor. Pauso el guardián ${mins} minutos; puede manipular el PC con calma.`,
+          );
+        }
       } else {
         sendDirectRemoteReply(
           store,
@@ -1279,6 +1294,16 @@ async function handleRemoteRequest(
       return;
     }
     if (isGuardianResumePhrase(text)) {
+      if (guardianAlarmActive()) {
+        sendDirectRemoteReply(
+          store,
+          res,
+          device,
+          text,
+          "El guardián ya está activo, señor. Si eres tú, di «te autorizo» para quitar la alarma.",
+        );
+        return;
+      }
       if (store.settings.guardian_enabled !== true) {
         store.settings.guardian_enabled = true;
         store.saveSettings();

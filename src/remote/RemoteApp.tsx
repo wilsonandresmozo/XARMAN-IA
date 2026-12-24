@@ -74,6 +74,7 @@ interface MeResponse {
 interface StateResponse {
   activity: string;
   busy: boolean;
+  guardian_alarm?: boolean;
   awaitingCommand: boolean;
   pendingConfirm: boolean;
   followupActive: boolean;
@@ -247,6 +248,7 @@ export default function RemoteApp() {
   const [orbActivity, setOrbActivity] = useState<ActivityState>("idle");
   const [serverState, setServerState] = useState<StateResponse | null>(null);
   const [ttsPhone, setTtsPhone] = useState(true);
+  const [guardianAlarm, setGuardianAlarm] = useState(false);
   const [connected, setConnected] = useState(true);
   const [sseConnected, setSseConnected] = useState(false);
   const [messages, setMessages] = useState<ChatLine[]>([]);
@@ -460,7 +462,11 @@ export default function RemoteApp() {
         setServerState(state);
         setConnected(true);
         setTtsPhone(state.tts_phone);
-        if (!sendingRef.current && !speakingRef.current) {
+        const alarmActive = Boolean(state.guardian_alarm);
+        setGuardianAlarm(alarmActive);
+        if (alarmActive) {
+          setOrbActivity("error");
+        } else if (!sendingRef.current && !speakingRef.current) {
           setOrbActivity(asActivity(state.activity));
         }
       } catch (error) {
@@ -506,10 +512,17 @@ export default function RemoteApp() {
     };
     source.addEventListener("agent-event", onAgentEvent);
     const onGuardianTamper = () => {
+      setGuardianAlarm(true);
       pushMessage("system", "🚨 ¡Señor, alguien está tocando el PC sin autorización! ¡Tú no eres mi dueño!");
       setOrbActivity("error");
+      try {
+        navigator.vibrate?.([220, 100, 220, 100, 350]);
+      } catch {
+        /* sin vibración */
+      }
     };
     const onGuardianTamperEnd = () => {
+      setGuardianAlarm(false);
       setOrbActivity((prev) => (prev === "error" ? "idle" : prev));
     };
     source.addEventListener("guardian-tamper", onGuardianTamper);
@@ -804,6 +817,22 @@ export default function RemoteApp() {
     void stopTalkingAndSend();
   };
 
+  async function authorizeGuardianFromPhone() {
+    pushMessage("user", "Te autorizo");
+    try {
+      const result = await remoteFetch<CommandResponse>("/remote-api/command", {
+        method: "POST",
+        body: JSON.stringify({ text: "Te autorizo" }),
+      });
+      setGuardianAlarm(false);
+      const reply = String(result.reply ?? "").trim() || "Autorización recibida, señor.";
+      pushMessage("assistant", reply);
+      await speakOnPhone(reply);
+    } catch (error) {
+      pushMessage("system", error instanceof Error ? error.message : "No se pudo autorizar.");
+    }
+  }
+
   if (phase === "boot") {
     return (
       <div className="remote-gate">
@@ -1027,6 +1056,22 @@ export default function RemoteApp() {
         </span>
         <span className="remote-app-version">PC v{me.app_version}</span>
       </div>
+
+      {guardianAlarm && (
+        <div className="remote-alarm-banner">
+          <div className="remote-alarm-text">
+            <strong>🚨 ALGUIEN ESTÁ TOCANDO EL PC</strong>
+            <small>Pantalla roja activada. Autoriza para quitarla y pausar el guardián.</small>
+          </div>
+          <button
+            type="button"
+            className="remote-alarm-btn"
+            onClick={() => void authorizeGuardianFromPhone()}
+          >
+            Te autorizo · quitar alarma
+          </button>
+        </div>
+      )}
 
       {!isStandalone && !isNativeWrapper && (
         <div className="remote-install-row">

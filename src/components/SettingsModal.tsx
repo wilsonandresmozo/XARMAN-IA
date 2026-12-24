@@ -1495,6 +1495,7 @@ export default function SettingsModal({
                   <input
                     type="checkbox"
                     checked={draft.remote_enabled === true}
+                    disabled={draft.guardian_enabled === true}
                     onChange={(e) => setDraft({ ...draft, remote_enabled: e.target.checked })}
                   />
                   <span>
@@ -1503,7 +1504,8 @@ export default function SettingsModal({
                       Sirve la misma esfera en el celular (app web instalable): órdenes por voz o
                       texto y botones de música (⏮ ⏯ ⏭, volumen). Solo funciona con el PC
                       encendido y en la misma red Wi-Fi; no usa Bluetooth ni abre puertos a
-                      internet. Marca la casilla y pulsa «Guardar ajustes».
+                      internet. Marca la casilla y pulsa «Guardar ajustes». El modo guardián lo
+                      mantiene activo para poder autorizar la alarma desde el celular.
                     </small>
                   </span>
                 </label>
@@ -1719,24 +1721,35 @@ export default function SettingsModal({
                   <input
                     type="checkbox"
                     checked={draft.guardian_enabled === true}
-                    onChange={(e) =>
-                      setDraft({ ...draft, guardian_enabled: e.target.checked })
-                    }
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setDraft({
+                        ...draft,
+                        guardian_enabled: checked,
+                        remote_enabled: checked ? true : draft.remote_enabled,
+                      });
+                    }}
                   />
                   <span>
                     <strong>
                       Alarma si alguien mueve el mouse o toca el teclado del PC
                     </strong>
                     <small>
-                      Si alguien toca físicamente el PC, XARMAN se pone rojo y dice con su voz:
+                      Si alguien toca físicamente el PC, la esfera se vuelve gigante a
+                      pantalla completa y no se puede minimizar ni cerrar desde el PC, XARMAN se
+                      pone rojo y dice con su voz:
                       «¡Me estás tocando sin autorización! ¡Señor, me están tocando sin
-                      autorización!» y «¡Tú no eres mi dueño!». Si desde el celular le dices
-                      «voy a manipular el PC» o «desactiva el guardián», la alarma se pausa 5
-                      minutos (y luego se reactiva sola); también puedes reactivarla antes con
-                      «activa el guardián». Ignora los
+                      autorización!» y «¡Tú no eres mi dueño!». Sigue bloqueada hasta que
+                      autorices desde el celular con el botón «Te autorizo · quitar alarma» o
+                      diciendo «te autorizo»; entonces se quita y el guardián se pausa 5
+                      minutos. Antes de tocar el PC puedes decir desde el celular «voy a
+                      manipular el PC» para pausarlo 5 minutos (luego se reactiva solo), o
+                      «activa el guardián» para reactivarlo antes.
+                      Ignora los
                       movimientos y teclas que hace XARMAN mismo al controlar la música.
-                      Recuerda pulsar «Guardar ajustes» para activarlo; funciona mientras
-                      XARMAN esté abierto (con la ventana minimizada también).
+                      Recuerda pulsar «Guardar ajustes»; funciona mientras
+                      XARMAN esté abierto (con la ventana minimizada también) y necesita el control
+                      remoto activo con tu celular emparejado.
                     </small>
                   </span>
                 </label>
@@ -1751,7 +1764,9 @@ export default function SettingsModal({
                     {guardianTesting ? "Lanzando alarma…" : "Probar alarma ahora"}
                   </button>
                   <span className="card-hint">
-                    La alarma de prueba funciona aunque el modo guardián esté desactivado.
+                    La alarma de prueba funciona aunque el modo guardián esté desactivado. La
+                    pantalla completa solo se bloquea si el control remoto está activo y hay un
+                    celular emparejado para autorizar.
                   </span>
                 </div>
               </section>

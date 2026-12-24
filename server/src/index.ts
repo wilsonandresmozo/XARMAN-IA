@@ -607,7 +607,13 @@ async function handleApi(
   if (pathname === "/api/settings" && method === "POST") {
     const body = await readJson<Partial<AppSettings>>(req);
     const wasSpeakerOn = store.settings.speaker_id_enabled;
-    store.settings = normalizeSettings(body);
+    const nextSettings = normalizeSettings(body);
+    // El botón de autorización vive en el celular: el guardián necesita el
+    // control remoto activo para poder quitar la pantalla roja.
+    if (nextSettings.guardian_enabled && !nextSettings.remote_enabled) {
+      nextSettings.remote_enabled = true;
+    }
+    store.settings = nextSettings;
     store.saveSettings();
     if (!wasSpeakerOn && store.settings.speaker_id_enabled) warmupSpeaker(store);
     await syncRemote(store, remoteHost);

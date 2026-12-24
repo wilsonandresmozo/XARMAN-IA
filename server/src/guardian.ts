@@ -1,7 +1,8 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import { broadcast } from "./events";
-import { speakOnPc } from "./pcSpeech";
+import { speakOnPc, stopPcSpeech } from "./pcSpeech";
 import type { Store } from "./state";
 
 /**
@@ -9,12 +10,12 @@ import type { Store } from "./state";
  *  - Un helper de PowerShell/C# instala hooks globales de ratón/teclado de bajo nivel
  *    y avisa solo de entradas FÍSICAS (ignora las inyectadas por XARMAN: teclas
  *    multimedia, navegación de YouTube, etc.).
- *  - Al detectar a alguien tocando el PC: XARMAN se pone rojo (activity=error) y
- *    habla con su voz configurada en los altavoces del PC.
+ *  - Al detectar a alguien tocando el PC: se abre una esfera roja a pantalla completa
+ *    que no se puede minimizar ni cerrar desde el PC, XARMAN se pone rojo y habla con
+ *    su voz configurada. Todo sigue activo hasta que el dueño autoriza desde el celular.
  */
 
 const COOLDOWN_MS = 25_000;
-const MIN_ALARM_MS = 7000;
 export const GUARDIAN_PAUSE_MS = 5 * 60 * 1000;
 export const GUARDIAN_PHRASE =
   "¡Me estás tocando sin autorización! ¡Señor, me están tocando sin autorización! ¡Tú no eres mi dueño!";
@@ -29,11 +30,16 @@ function normalizePhrase(text: string): string {
     .trim();
 }
 
-/** Órdenes habladas/escritas desde el celular para pausar la alarma antes de tocar el PC. */
+/** Órdenes habladas/escritas desde el celular para pausar/autorizar y tocar el PC. */
 export function isGuardianPausePhrase(text: string): boolean {
   const t = normalizePhrase(text);
   if (!t) return false;
-  if (/\b(desactiv|paus|apag|quit|desconect)\w*\s+(el\s+|la\s+)?(modo\s+)?(guardian|alarma)/.test(t)) {
+  if (/\b(te autorizo|autorizo|autorizado|autorizada|permiso concedido|autorizacion concedida)\b/.test(t)) {
+    return true;
+  }
+  if (/\bya puedes (salir|parar|quitarte|apagarte|dejar|quitar)\b/.test(t)) return true;
+  if (/\b(esta bien|ok|vale|listo)\b.*\b(puedes salir|ya puedes|autorizado|quita)\b/.test(t)) return true;
+  if (/\b(desactiv|paus|apag|quit|desconect|saca|sacar)\w*\s+(eso|esta|esta|la|el)?\s*(modo\s+)?(guardian|alarma|esfera|pantalla)\b/.test(t)) {
     return true;
   }
   if (/\b(guardian|alarma)\w*\s+(off|pausad\w*|desactivad\w*|apagad\w*)/.test(t)) return true;
@@ -70,11 +76,17 @@ let buffer = "";
 let activeStore: Store | null = null;
 let lastTriggerAt = 0;
 let alarmSeq = 0;
+let alarmActive = false;
+let alarmWindow: ChildProcess | null = null;
 let pausedUntil = 0;
 let pauseTimer: NodeJS.Timeout | null = null;
 
 export function guardianPausedUntil(): number {
   return Date.now() < pausedUntil ? pausedUntil : 0;
+}
+
+export function guardianAlarmActive(): boolean {
+  return alarmActive;
 }
 
 export function pauseGuardian(seconds = Math.round(GUARDIAN_PAUSE_MS / 1000)): number {
@@ -119,13 +131,102 @@ export function resumeGuardian(): void {
   });
 }
 
+/** Autorización desde el celular: quita la pantalla roja, detiene la voz y pausa 5 min. */
+export function authorizeGuardian(
+  _store: Store,
+  seconds = Math.round(GUARDIAN_PAUSE_MS / 1000),
+): boolean {
+  const wasActive = alarmActive;
+  alarmActive = false;
+  alarmSeq++;
+  lastTriggerAt = 0;
+  stopGuardianAlarmWindow();
+  if (wasActive) {
+    try {
+      stopPcSpeech();
+    } catch {
+      /* ignorar */
+    }
+    broadcast("guardian-tamper-end", { at: Date.now(), authorized: true });
+  }
+  pauseGuardian(seconds);
+  return wasActive;
+}
+
 function guardianScriptPath(): string {
   return path.resolve(__dirname, "..", "scripts", "guardian.ps1");
+}
+
+function alarmScriptPath(): string {
+  return path.resolve(__dirname, "..", "scripts", "guardian-alarm.ps1");
+}
+
+/** Solo bloqueamos la pantalla si hay un celular emparejado que pueda autorizar. */
+function hasPhoneAuthorization(store: Store): boolean {
+  if (store.settings.remote_enabled !== true) return false;
+  try {
+    const file = path.join(store.dataDir, "remote-devices.json");
+    const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as {
+      devices?: Array<{ id?: string; token_hash?: string }>;
+    };
+    return (
+      Array.isArray(parsed.devices) &&
+      parsed.devices.some((d) => d && typeof d.id === "string" && typeof d.token_hash === "string")
+    );
+  } catch {
+    return false;
+  }
+}
+
+function ensureAlarmWindow(store: Store): void {
+  if (alarmWindow && alarmWindow.exitCode === null && !alarmWindow.killed) return;
+  if (process.env.XARMAN_GUARDIAN_NO_OVERLAY === "1") return;
+  if (!hasPhoneAuthorization(store)) return;
+  try {
+    const proc = spawn(
+      "powershell",
+      [
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        alarmScriptPath(),
+      ],
+      {
+        windowsHide: true,
+        stdio: "ignore",
+        env: { ...process.env, XARMAN_GUARDIAN_PARENT_PID: String(process.pid) },
+      },
+    );
+    alarmWindow = proc;
+    proc.on("exit", () => {
+      if (alarmWindow === proc) alarmWindow = null;
+    });
+    proc.on("error", () => {
+      if (alarmWindow === proc) alarmWindow = null;
+    });
+  } catch {
+    alarmWindow = null;
+  }
+}
+
+function stopGuardianAlarmWindow(): void {
+  const proc = alarmWindow;
+  alarmWindow = null;
+  if (proc) {
+    try {
+      proc.kill();
+    } catch {
+      /* ignorar */
+    }
+  }
 }
 
 function handleTamper(kind: string, detail: string): void {
   const store = activeStore;
   if (!store || !store.settings.guardian_enabled) return;
+  if (alarmActive) return;
   if (Date.now() < pausedUntil) return;
   const now = Date.now();
   if (now - lastTriggerAt < COOLDOWN_MS) return;
@@ -206,6 +307,17 @@ export function syncGuardian(store: Store): void {
   activeStore = store;
   if (!store.settings.guardian_enabled) {
     stopProcess();
+    if (alarmActive) {
+      alarmActive = false;
+      alarmSeq++;
+      stopGuardianAlarmWindow();
+      try {
+        stopPcSpeech();
+      } catch {
+        /* ignorar */
+      }
+      broadcast("guardian-tamper-end", { at: Date.now(), disabled: true });
+    }
     if (pauseTimer) {
       clearTimeout(pauseTimer);
       pauseTimer = null;
@@ -218,32 +330,23 @@ export function syncGuardian(store: Store): void {
 
 export function disposeGuardian(): void {
   stopProcess();
+  stopGuardianAlarmWindow();
   if (pauseTimer) {
     clearTimeout(pauseTimer);
     pauseTimer = null;
   }
   pausedUntil = 0;
+  alarmActive = false;
   activeStore = null;
 }
 
 /** Lanza la alarma (por detección física o botón «Probar alarma»). */
 export function triggerGuardianAlarm(store: Store, kind = "test", detail = "manual"): void {
-  const seq = ++alarmSeq;
-  const startedAt = Date.now();
-  lastTriggerAt = startedAt;
-  broadcast("guardian-tamper", { kind, detail, at: startedAt });
-  const finish = () => {
-    const wait = Math.max(0, MIN_ALARM_MS - (Date.now() - startedAt));
-    const timer = setTimeout(() => {
-      if (seq === alarmSeq) broadcast("guardian-tamper-end", { at: Date.now() });
-    }, wait);
-    timer.unref?.();
-  };
-  if (store.settings.voice_enabled === false) {
-    finish();
-    return;
-  }
-  void speakOnPc(store, GUARDIAN_PHRASE)
-    .catch(() => false)
-    .finally(finish);
+  alarmSeq++;
+  alarmActive = true;
+  lastTriggerAt = Date.now();
+  ensureAlarmWindow(store);
+  broadcast("guardian-tamper", { kind, detail, at: Date.now() });
+  if (store.settings.voice_enabled === false) return;
+  void speakOnPc(store, GUARDIAN_PHRASE).catch(() => false);
 }

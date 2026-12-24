@@ -169,6 +169,7 @@ export default function App() {
   const [pendingConfirm, setPendingConfirm] = useState(false);
   const [awaitingCommand, setAwaitingCommand] = useState(false);
   const [recording, setRecording] = useState(false);
+  const [guardianAlarm, setGuardianAlarm] = useState(false);
   const [connected, setConnected] = useState(true);
   const [loading, setLoading] = useState(true);
 
@@ -212,6 +213,12 @@ export default function App() {
   useEffect(() => {
     activityRef.current = activity;
   }, [activity]);
+
+  // Mientras la alarma del guardián esté activa, el HUD/orbe debe seguir rojo
+  // hasta que el dueño autorice desde el celular.
+  useEffect(() => {
+    if (guardianAlarm && activity !== "error") setActivity("error");
+  }, [guardianAlarm, activity]);
 
   useEffect(() => {
     autoSpeakRef.current = autoSpeak;
@@ -372,6 +379,7 @@ export default function App() {
         }
       },
       onGuardianTamper: () => {
+        setGuardianAlarm(true);
         setActivity("error");
         setMessages((prev) => [
           ...prev.slice(-39),
@@ -386,6 +394,7 @@ export default function App() {
         ]);
       },
       onGuardianTamperEnd: () => {
+        setGuardianAlarm(false);
         setActivity((prev) => (prev === "error" ? "idle" : prev));
       },
       onAgentEvent: (event) => {
