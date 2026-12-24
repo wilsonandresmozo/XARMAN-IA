@@ -1741,9 +1741,9 @@ export default function SettingsModal({
                       «¡Me estás tocando sin autorización! ¡Señor, me están tocando sin
                       autorización!» y «¡Tú no eres mi dueño!». Sigue bloqueada hasta que
                       autorices desde el celular con el botón «Te autorizo · quitar alarma» o
-                      diciendo «te autorizo»; entonces se quita y el guardián se pausa 5
+                      diciendo «te autorizo»; entonces se quita y el guardián se pausa 2
                       minutos. Antes de tocar el PC puedes decir desde el celular «voy a
-                      manipular el PC» para pausarlo 5 minutos (luego se reactiva solo), o
+                      manipular el PC» para pausarlo 2 minutos (luego se reactiva solo), o
                       «activa el guardián» para reactivarlo antes.
                       Ignora los
                       movimientos y teclas que hace XARMAN mismo al controlar la música.

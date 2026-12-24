@@ -16,7 +16,7 @@ import type { Store } from "./state";
  */
 
 const COOLDOWN_MS = 25_000;
-export const GUARDIAN_PAUSE_MS = 5 * 60 * 1000;
+export const GUARDIAN_PAUSE_MS = 2 * 60 * 1000;
 export const GUARDIAN_PHRASE =
   "¡Me estás tocando sin autorización! ¡Señor, me están tocando sin autorización! ¡Tú no eres mi dueño!";
 
@@ -131,7 +131,7 @@ export function resumeGuardian(): void {
   });
 }
 
-/** Autorización desde el celular: quita la pantalla roja, detiene la voz y pausa 5 min. */
+/** Autorización desde el celular: quita la pantalla roja, detiene la voz y pausa 2 min. */
 export function authorizeGuardian(
   _store: Store,
   seconds = Math.round(GUARDIAN_PAUSE_MS / 1000),
