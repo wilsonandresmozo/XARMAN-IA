@@ -30,6 +30,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import org.json.JSONObject;
 
@@ -59,7 +60,6 @@ public class MainActivity extends Activity {
 
     private static final int DISCOVERY_PORT = 4768;
     private static final String DISCOVERY_REQUEST = "XARMAN_DISCOVER_V1";
-    private static final int REQ_AUDIO_START = 100;
     private static final int REQ_AUDIO_WEB = 101;
     private static final Pattern PRIVATE_IPV4 = Pattern.compile(
             "^(10\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}|192\\.168\\.\\d{1,3}\\.\\d{1,3}|172\\.(1[6-9]|2\\d|3[01])\\.\\d{1,3}\\.\\d{1,3})$");
@@ -100,9 +100,6 @@ public class MainActivity extends Activity {
         rootView.setBackgroundColor(COLOR_BG);
         setContentView(rootView);
         buildStatusView();
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_AUDIO_START);
-        }
         startDiscovery();
     }
 
@@ -480,8 +477,19 @@ public class MainActivity extends Activity {
                     return;
                 }
                 if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                    request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                    try {
+                        request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                    } catch (Exception ignored) {
+                        /* peticion vencida */
+                    }
                 } else {
+                    if (pendingPermissionRequest != null) {
+                        try {
+                            pendingPermissionRequest.deny();
+                        } catch (Exception ignored) {
+                            /* ignorar */
+                        }
+                    }
                     pendingPermissionRequest = request;
                     requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_AUDIO_WEB);
                 }
@@ -493,14 +501,24 @@ public class MainActivity extends Activity {
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQ_AUDIO_WEB && pendingPermissionRequest != null) {
+            PermissionRequest request = pendingPermissionRequest;
+            pendingPermissionRequest = null;
             boolean granted = grantResults.length > 0
                     && grantResults[0] == PackageManager.PERMISSION_GRANTED;
-            if (granted) {
-                pendingPermissionRequest.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
-            } else {
-                pendingPermissionRequest.deny();
+            try {
+                if (granted) {
+                    request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                } else {
+                    request.deny();
+                    Toast.makeText(
+                            MainActivity.this,
+                            "Activa el micrófono para XARMAN en Ajustes → Aplicaciones → XARMAN → Permisos → Micrófono.",
+                            Toast.LENGTH_LONG
+                    ).show();
+                }
+            } catch (Exception ignored) {
+                /* peticion vencida */
             }
-            pendingPermissionRequest = null;
         }
     }
 

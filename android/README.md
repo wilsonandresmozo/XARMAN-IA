@@ -10,7 +10,12 @@ App Android nativa mínima que envuelve la PWA remota de XARMAN:
 - La primera vez muestra la pantalla de emparejamiento de la PWA (código de 6 dígitos del PC) y
   guarda el token vía el puente JavaScript `XarmanNative`.
 - Acepta el certificado HTTPS local solo para direcciones privadas (`10.x`, `192.168.x`,
-  `172.16-31.x`, `.local`) y concede permiso de micrófono a la WebView.
+  `172.16-31.x`, `.local`) y concede permiso de micrófono a la WebView. La CA pública del PC
+  (`%APPDATA%\Xarman\remote-tls\ca-cert.pem`) se incluye como `res/raw/xarman_ca.crt` y se
+  declara en `res/xml/network_security_config.xml` para que la WebView valide el HTTPS local
+  sin error de certificado (necesario para que el micrófono funcione). Si la CA del PC cambia,
+  copia el nuevo PEM y recompila. El permiso de micrófono se pide al tocar «Hablar»
+  (`WebChromeClient.onPermissionRequest`).
 
 ## Compilar
 

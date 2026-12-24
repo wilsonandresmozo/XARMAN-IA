@@ -680,7 +680,9 @@ export default function RemoteApp() {
       setStartingRec(false);
       pushMessage(
         "system",
-        "No se pudo abrir el micrófono del celular. Revisa el permiso de micrófono en Chrome.",
+        isNativeWrapper
+          ? "No se pudo abrir el micrófono. Revisa el permiso de la app XARMAN: Ajustes → Aplicaciones → XARMAN → Permisos → Micrófono → Permitir mientras se usa la app. Si ya está permitido, cierra y vuelve a abrir la app."
+          : "No se pudo abrir el micrófono del celular. Revisa el permiso de micrófono del navegador: icono de configuración junto a la dirección → Permisos → Micrófono → Permitir.",
       );
       setOrbActivity("idle");
     }
