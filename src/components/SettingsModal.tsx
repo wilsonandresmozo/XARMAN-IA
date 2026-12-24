@@ -1730,7 +1730,7 @@ export default function SettingsModal({
                     <small>
                       Si alguien toca físicamente el PC, XARMAN se pone rojo y dice con su voz:
                       «¡Me estás tocando sin autorización! ¡Señor, me están tocando sin
-                      autorización!» y «¡Tú no eres mi dueño! ¡Jajajajaja!». Ignora los
+                      autorización!» y «¡Tú no eres mi dueño!». Ignora los
                       movimientos y teclas que hace XARMAN mismo al controlar la música.
                       Recuerda pulsar «Guardar ajustes» para activarlo; funciona mientras
                       XARMAN esté abierto (con la ventana minimizada también).

@@ -379,7 +379,7 @@ export default function App() {
             id: `guardian-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
             role: "assistant",
             content:
-              "¡Me estás tocando sin autorización! ¡Señor, me están tocando sin autorización! ¡Tú no eres mi dueño! ¡Jajajajaja!",
+              "¡Me estás tocando sin autorización! ¡Señor, me están tocando sin autorización! ¡Tú no eres mi dueño!",
             ts: Date.now(),
             meta: "Guardián",
           },

@@ -16,7 +16,7 @@ import type { Store } from "./state";
 const COOLDOWN_MS = 25_000;
 const MIN_ALARM_MS = 7000;
 export const GUARDIAN_PHRASE =
-  "¡Me estás tocando sin autorización! ¡Señor, me están tocando sin autorización! ¡Tú no eres mi dueño! ¡Jajajajaja!";
+  "¡Me estás tocando sin autorización! ¡Señor, me están tocando sin autorización! ¡Tú no eres mi dueño!";
 
 let child: ChildProcessWithoutNullStreams | null = null;
 let buffer = "";

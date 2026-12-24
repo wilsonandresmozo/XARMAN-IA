@@ -506,7 +506,7 @@ export default function RemoteApp() {
     };
     source.addEventListener("agent-event", onAgentEvent);
     const onGuardianTamper = () => {
-      pushMessage("system", "🚨 ¡Señor, alguien está tocando el PC sin autorización! ¡Tú no eres mi dueño! ¡Jajajaja!");
+      pushMessage("system", "🚨 ¡Señor, alguien está tocando el PC sin autorización! ¡Tú no eres mi dueño!");
       setOrbActivity("error");
     };
     const onGuardianTamperEnd = () => {
