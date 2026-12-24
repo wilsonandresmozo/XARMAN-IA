@@ -10,6 +10,14 @@ import forge from "node-forge";
 import QRCode from "qrcode";
 import { cancelCurrentRun } from "./agent";
 import { addSseClient, broadcast, removeSseClient } from "./events";
+import {
+  GUARDIAN_PAUSE_MS,
+  isGuardianPausePhrase,
+  isGuardianResumePhrase,
+  pauseGuardian,
+  resumeGuardian,
+  syncGuardian,
+} from "./guardian";
 import { speakOnPc, stopPcSpeech } from "./pcSpeech";
 import type { Store } from "./state";
 import { transcribeAudio, synthesizeSpeech } from "./voice";
@@ -1080,6 +1088,40 @@ function serveCaCert(store: Store, res: ServerResponse, pathname: string, method
 // API remota (solo para celulares emparejados)
 // ---------------------------------------------------------------------------
 
+function sendDirectRemoteReply(
+  store: Store,
+  res: ServerResponse,
+  device: RemoteDeviceStored,
+  text: string,
+  replyText: string,
+): void {
+  broadcast("remote-command", { text, device_name: device.name, device_id: device.id });
+  const willSpeakOnPc =
+    store.settings.remote_tts_pc !== false && store.settings.voice_enabled !== false;
+  broadcast("remote-reply", {
+    reply: replyText,
+    cancelled: false,
+    pc_voice: willSpeakOnPc,
+    steps: 0,
+    provider: "guardian",
+    model: "guardian",
+    device_name: device.name,
+  });
+  if (willSpeakOnPc) {
+    void speakOnPc(store, replyText)
+      .catch(() => false)
+      .finally(() => {
+        broadcast("remote-voice-done", { device_name: device.name });
+      });
+  }
+  sendRemoteJson(res, 200, {
+    reply: replyText,
+    provider: "guardian",
+    model: "guardian",
+    steps: 0,
+  });
+}
+
 async function handleRemoteRequest(
   req: IncomingMessage,
   res: ServerResponse,
@@ -1214,6 +1256,44 @@ async function handleRemoteRequest(
     const text = String(body.text ?? "").trim();
     if (!text) throw new RemoteHttpError(400, "La orden está vacía.");
     if (text.length > 2000) throw new RemoteHttpError(400, "La orden es demasiado larga (máximo 2.000 caracteres).");
+    if (isGuardianPausePhrase(text)) {
+      if (store.settings.guardian_enabled === true) {
+        pauseGuardian(Math.round(GUARDIAN_PAUSE_MS / 1000));
+        const mins = Math.round(GUARDIAN_PAUSE_MS / 60000);
+        sendDirectRemoteReply(
+          store,
+          res,
+          device,
+          text,
+          `Entendido, señor. Pauso el guardián ${mins} minutos; puede manipular el PC con calma.`,
+        );
+      } else {
+        sendDirectRemoteReply(
+          store,
+          res,
+          device,
+          text,
+          "El modo guardián está desactivado, señor; puede manipular el PC sin alarma.",
+        );
+      }
+      return;
+    }
+    if (isGuardianResumePhrase(text)) {
+      if (store.settings.guardian_enabled !== true) {
+        store.settings.guardian_enabled = true;
+        store.saveSettings();
+      }
+      syncGuardian(store);
+      resumeGuardian();
+      sendDirectRemoteReply(
+        store,
+        res,
+        device,
+        text,
+        "Guardián activado de nuevo, señor. Vigilaré el PC.",
+      );
+      return;
+    }
     if (host.isBusy()) {
       throw new RemoteHttpError(409, "XARMAN ya está procesando una tarea, señor. Espera o pulsa Detener.");
     }
