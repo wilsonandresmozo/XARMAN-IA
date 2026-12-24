@@ -27,3 +27,9 @@ Thumbs.db
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# Android (APK generado; el codigo fuente en android/ si se versiona)
+android/build/
+android/out/
+android/**/*.apk
+*.apk.idsig

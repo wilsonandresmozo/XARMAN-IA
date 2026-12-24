@@ -4,6 +4,7 @@ import https from "node:https";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { createSocket, type Socket as DgramSocket } from "node:dgram";
 import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import forge from "node-forge";
 import QRCode from "qrcode";
@@ -95,6 +96,13 @@ function remoteHttpsPort(): number {
 function remoteBindHost(): string {
   return process.env.XARMAN_REMOTE_BIND || "0.0.0.0";
 }
+
+function remoteDiscoveryPort(): number {
+  const raw = Number(process.env.XARMAN_REMOTE_DISCOVERY_PORT || 4768);
+  return Number.isFinite(raw) && raw > 0 && raw < 65536 ? Math.round(raw) : 4768;
+}
+
+const DISCOVERY_REQUEST = "XARMAN_DISCOVER_V1";
 
 class RemoteHttpError extends Error {
   constructor(
@@ -444,6 +452,7 @@ interface RemoteRuntime {
   httpsError: string | null;
   tlsError: string | null;
   clients: Map<ServerResponse, string>;
+  discoverySocket: DgramSocket | null;
 }
 
 const runtime: RemoteRuntime = {
@@ -456,6 +465,7 @@ const runtime: RemoteRuntime = {
   httpsError: null,
   tlsError: null,
   clients: new Map(),
+  discoverySocket: null,
 };
 
 function listenServer(server: http.Server | https.Server, port: number, host: string): Promise<void> {
@@ -501,7 +511,54 @@ function closeServer(server: http.Server | https.Server | null): Promise<void> {
   });
 }
 
+function startDiscoveryResponder(): void {
+  if (runtime.discoverySocket) return;
+  try {
+    const socket = createSocket({ type: "udp4", reuseAddr: true });
+    runtime.discoverySocket = socket;
+    socket.on("error", () => {
+      if (runtime.discoverySocket === socket) runtime.discoverySocket = null;
+      try {
+        socket.close();
+      } catch {
+        /* ignorar */
+      }
+    });
+    socket.on("message", (msg, rinfo) => {
+      try {
+        if (msg.toString("utf8").trim() !== DISCOVERY_REQUEST) return;
+        const payload = JSON.stringify({
+          app: "xarman",
+          v: 1,
+          name: os.hostname(),
+          http_port: remoteHttpPort(),
+          https_port: remoteHttpsPort(),
+        });
+        socket.send(payload, rinfo.port, rinfo.address);
+      } catch {
+        /* ignorar */
+      }
+    });
+    socket.bind(remoteDiscoveryPort(), "0.0.0.0");
+  } catch {
+    runtime.discoverySocket = null;
+  }
+}
+
+function stopDiscoveryResponder(): void {
+  const socket = runtime.discoverySocket;
+  runtime.discoverySocket = null;
+  if (socket) {
+    try {
+      socket.close();
+    } catch {
+      /* ignorar */
+    }
+  }
+}
+
 export async function stopRemoteServers(): Promise<void> {
+  stopDiscoveryResponder();
   for (const res of runtime.clients.keys()) {
     try {
       removeSseClient(res);
@@ -537,6 +594,7 @@ export async function syncRemote(store: Store, host: RemoteHost): Promise<void> 
       (!runtime.tls || runtime.httpsServer?.listening)
     ) {
       runtime.host = host;
+      startDiscoveryResponder();
       return;
     }
     await stopRemoteServers();
@@ -592,6 +650,9 @@ export async function syncRemote(store: Store, host: RemoteHost): Promise<void> 
         /* ignorar */
       }
     }
+  }
+  if (runtime.httpServer?.listening || runtime.httpsServer?.listening) {
+    startDiscoveryResponder();
   }
 }
 
@@ -702,11 +763,15 @@ export async function firewallRuleExists(force = false): Promise<boolean> {
 
 export async function allowFirewallRule(): Promise<{ ok: boolean; allowed: boolean; error?: string }> {
   const ports = `${remoteHttpPort()},${remoteHttpsPort()}`;
+  const udpPort = remoteDiscoveryPort();
   const script =
     `$ErrorActionPreference='Stop'; ` +
     `$n='${FIREWALL_RULE}'; ` +
     `Get-NetFirewallRule -DisplayName $n -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue; ` +
-    `New-NetFirewallRule -DisplayName $n -Direction Inbound -Action Allow -Protocol TCP -LocalPort ${ports} -RemoteAddress LocalSubnet -Profile Any | Out-Null`;
+    `New-NetFirewallRule -DisplayName $n -Direction Inbound -Action Allow -Protocol TCP -LocalPort ${ports} -RemoteAddress LocalSubnet -Profile Any | Out-Null; ` +
+    `$n2='XARMAN Remote Discovery (LAN)'; ` +
+    `Get-NetFirewallRule -DisplayName $n2 -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue; ` +
+    `New-NetFirewallRule -DisplayName $n2 -Direction Inbound -Action Allow -Protocol UDP -LocalPort ${udpPort} -RemoteAddress LocalSubnet -Profile Any | Out-Null`;
   const tmp = path.join(os.tmpdir(), `xarman-fw-${randomBytes(4).toString("hex")}.ps1`);
   fs.writeFileSync(tmp, script, "utf8");
   try {
@@ -945,6 +1010,51 @@ function serveRemoteStatic(req: IncomingMessage, res: ServerResponse, pathname: 
   fs.createReadStream(filePath).pipe(res);
 }
 
+function remoteApkPath(store: Store): string | null {
+  const candidates = [
+    process.env.XARMAN_REMOTE_APK,
+    path.join(store.dataDir, "remote-app", "XARMAN-Remoto.apk"),
+    path.resolve(__dirname, "..", "android", "XARMAN-Remoto.apk"),
+    path.resolve(__dirname, "..", "android", "xarman-remote.apk"),
+  ].filter((candidate): candidate is string => Boolean(candidate));
+  for (const candidate of candidates) {
+    try {
+      if (fs.statSync(candidate).size > 1000) return candidate;
+    } catch {
+      /* siguiente candidato */
+    }
+  }
+  return null;
+}
+
+function serveApk(store: Store, res: ServerResponse, method: string): void {
+  const apk = remoteApkPath(store);
+  if (!apk) {
+    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+    res.end("La app Android de XARMAN todavía no está disponible.");
+    return;
+  }
+  try {
+    const stat = fs.statSync(apk);
+    res.writeHead(200, {
+      "Content-Type": "application/vnd.android.package-archive",
+      "Content-Disposition": 'attachment; filename="XARMAN-Remoto.apk"',
+      "Content-Length": stat.size,
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+    });
+    if (method === "HEAD") {
+      res.end();
+      return;
+    }
+    fs.createReadStream(apk).pipe(res);
+  } catch {
+    res.writeHead(500, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end("No se pudo leer la app Android.");
+  }
+}
+
 function serveCaCert(store: Store, res: ServerResponse, pathname: string, method: string): void {
   let bundle: { pem: string; der: Buffer };
   try {
@@ -989,6 +1099,10 @@ async function handleRemoteRequest(
     }
     if (pathname === "/remote/ca.crt" || pathname === "/remote/ca.cer") {
       serveCaCert(store, res, pathname, method);
+      return;
+    }
+    if (pathname === "/remote/xarman.apk" || pathname === "/remote/app.apk") {
+      serveApk(store, res, method);
       return;
     }
     serveRemoteStatic(req, res, pathname);

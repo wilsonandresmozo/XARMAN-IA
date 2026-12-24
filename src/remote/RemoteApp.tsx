@@ -22,7 +22,25 @@ import { blobToBase64, cleanForSpeech, playAudioBase64, type PlaybackHandle } fr
 import type { ActivityState, SpeechOut } from "../lib/types";
 import { VoiceCapture, micConfigFrom } from "../lib/voiceCapture";
 
+declare global {
+  interface Window {
+    XarmanNative?: {
+      saveToken?: (token: string, name?: string) => void;
+      clearToken?: () => void;
+    };
+  }
+}
+
 const TOKEN_KEY = "xarman.remote.token";
+const isNativeWrapper = typeof window !== "undefined" && Boolean(window.XarmanNative);
+
+function syncNativeToken(token: string, name = ""): void {
+  try {
+    window.XarmanNative?.saveToken?.(token, name);
+  } catch {
+    /* fuera de la app nativa */
+  }
+}
 
 interface DeviceInfo {
   id: string;
@@ -281,6 +299,7 @@ export default function RemoteApp() {
     );
     storeToken(paired.token);
     const meData = await remoteFetch<MeResponse>("/remote-api/me", {}, paired.token);
+    syncNativeToken(paired.token, meData.device?.name ?? "");
     setMe(meData);
     setTtsPhone(meData.tts_phone);
     setSecureContext(Boolean(window.isSecureContext && navigator.mediaDevices?.getUserMedia));
@@ -313,6 +332,7 @@ export default function RemoteApp() {
     recTimerRef.current = null;
     recAutoStopRef.current = null;
     storeToken("");
+    syncNativeToken("", "");
     setMe(null);
     setMessages([]);
     setServerState(null);
@@ -333,23 +353,33 @@ export default function RemoteApp() {
     startedRef.current = true;
     const params = paramsRef.current;
     const pairParam = (params.get("pair") ?? "").trim();
+    const remoteTokenParam = (params.get("remote_token") ?? "").trim();
     const setupParam = params.get("setup") === "1";
     const isHttp = window.location.protocol === "http:";
     setSecureContext(Boolean(window.isSecureContext && navigator.mediaDevices?.getUserMedia));
 
     void (async () => {
-      const existing = getStoredToken();
+      const existing = remoteTokenParam || getStoredToken();
       if (existing) {
         try {
           const meData = await remoteFetch<MeResponse>("/remote-api/me", {}, existing);
+          storeToken(existing);
+          syncNativeToken(existing, meData.device?.name ?? "");
           setMe(meData);
           setTtsPhone(meData.tts_phone);
           setPhase("main");
+          try {
+            window.history.replaceState(null, "", "/m");
+          } catch {
+            /* ignorar */
+          }
           return;
         } catch (error) {
           const status = (error as Error & { status?: number }).status;
-          if (status === 401) storeToken("");
-          else {
+          if (status === 401) {
+            storeToken("");
+            if (remoteTokenParam) syncNativeToken("", "");
+          } else if (!remoteTokenParam) {
             setPairError("No se pudo conectar con el PC. ¿Está encendido XARMAN y en la misma red?");
             setPhase("pair");
             return;
@@ -923,7 +953,7 @@ export default function RemoteApp() {
         <span className="remote-app-version">PC v{me.app_version}</span>
       </div>
 
-      {!isStandalone && (
+      {!isStandalone && !isNativeWrapper && (
         <div className="remote-install-row">
           {installPrompt ? (
             <button
@@ -963,11 +993,11 @@ export default function RemoteApp() {
             <h2>Dejar XARMAN en la pantalla de inicio</h2>
             <ol>
               <li>
-                Abre esta misma página en <strong>Chrome</strong> (si la ves en el navegador de
-                Xiaomi, copia la dirección y pégala en Chrome).
+                Abre esta misma página en <strong>Chrome</strong> o <strong>Brave</strong> (si
+                la ves en el navegador de Xiaomi, copia la dirección y pégala en Chrome/Brave).
               </li>
               <li>
-                Toca el menú <strong>⋮</strong> arriba a la derecha en Chrome.
+                Toca el menú <strong>⋮</strong> arriba a la derecha del navegador.
               </li>
               <li>
                 Elige <strong>«Instalar app»</strong> o{" "}
@@ -975,14 +1005,21 @@ export default function RemoteApp() {
               </li>
               <li>
                 Confirma con el nombre <strong>XARMAN</strong>. Aparecerá el icono con la esfera
-                en tu pantalla de inicio; al tocarlo se abre directo como app.
+                en tu pantalla de inicio o en el cajón de aplicaciones.
               </li>
             </ol>
             <p className="remote-note">
-              Si Chrome no muestra «Instalar app», usa «Agregar a pantalla de inicio»: también
-              crea el acceso directo. En algunos Xiaomi el icono se agrega en la última página
-              de la pantalla de inicio o dentro de la carpeta de Chrome.
+              En Brave, «Agregar a pantalla de inicio» crea un acceso directo en la pantalla de
+              inicio (revisa la última página o la carpeta de Brave). En Chrome crea una app
+              instalada. También puedes descargar la app Android nativa de XARMAN:
             </p>
+            <a
+              className="remote-btn ghost"
+              href="/remote/xarman.apk"
+              download="XARMAN-Remoto.apk"
+            >
+              <Download size={16} /> Descargar app Android (APK)
+            </a>
             <button
               type="button"
               className="remote-btn primary"
