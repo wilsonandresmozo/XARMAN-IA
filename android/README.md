@@ -9,6 +9,9 @@ App Android nativa mínima que envuelve la PWA remota de XARMAN:
   el PC cambie de IP en la red local.
 - La primera vez muestra la pantalla de emparejamiento de la PWA (código de 6 dígitos del PC) y
   guarda el token vía el puente JavaScript `XarmanNative`.
+- **Grabación nativa**: `XarmanNative.startRecording()` / `stopRecording()` graban con
+  `AudioRecord` (16 kHz mono PCM16 → WAV base64) y `cancelRecording()` cancela; la WebView
+  usa este puente en lugar de `getUserMedia` cuando existe (`MainActivity` v1.2+).
 - Acepta el certificado HTTPS local solo para direcciones privadas (`10.x`, `192.168.x`,
   `172.16-31.x`, `.local`) y concede permiso de micrófono a la WebView. La CA pública del PC
   (`%APPDATA%\Xarman\remote-tls\ca-cert.pem`) se incluye como `res/raw/xarman_ca.crt` y se

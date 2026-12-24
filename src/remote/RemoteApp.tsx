@@ -27,16 +27,29 @@ declare global {
     XarmanNative?: {
       saveToken?: (token: string, name?: string) => void;
       clearToken?: () => void;
+      startRecording?: () => boolean;
+      stopRecording?: () => string;
+      cancelRecording?: () => void;
     };
   }
 }
 
 const TOKEN_KEY = "xarman.remote.token";
 const isNativeWrapper = typeof window !== "undefined" && Boolean(window.XarmanNative);
+const hasNativeRecorder =
+  typeof window !== "undefined" && typeof window.XarmanNative?.startRecording === "function";
 
 function syncNativeToken(token: string, name = ""): void {
   try {
     window.XarmanNative?.saveToken?.(token, name);
+  } catch {
+    /* fuera de la app nativa */
+  }
+}
+
+function cancelNativeRecordingSafe(): void {
+  try {
+    window.XarmanNative?.cancelRecording?.();
   } catch {
     /* fuera de la app nativa */
   }
@@ -331,6 +344,7 @@ export default function RemoteApp() {
     if (recAutoStopRef.current) window.clearTimeout(recAutoStopRef.current);
     recTimerRef.current = null;
     recAutoStopRef.current = null;
+    cancelNativeRecordingSafe();
     storeToken("");
     syncNativeToken("", "");
     setMe(null);
@@ -518,6 +532,7 @@ export default function RemoteApp() {
     if (recAutoStopRef.current) window.clearTimeout(recAutoStopRef.current);
     recTimerRef.current = null;
     recAutoStopRef.current = null;
+    cancelNativeRecordingSafe();
     setRecording(false);
     setTranscribing(false);
     setStartingRec(false);
@@ -531,6 +546,7 @@ export default function RemoteApp() {
       if (recAutoStopRef.current) window.clearTimeout(recAutoStopRef.current);
       if (hintTimerRef.current) window.clearTimeout(hintTimerRef.current);
       if (errorTimerRef.current) window.clearTimeout(errorTimerRef.current);
+      cancelNativeRecordingSafe();
       try {
         audioRef.current?.stop();
       } catch {
@@ -656,59 +672,10 @@ export default function RemoteApp() {
     }
   }
 
-  async function startTalking() {
-    if (recording || startingRec || transcribing || sendingRef.current) return;
-    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
-      pushMessage("system", "Para hablar por micrófono abre la versión HTTPS e instala el certificado XARMAN.");
-      return;
-    }
-    setStartingRec(true);
-    try {
-      const capture = new VoiceCapture();
-      await capture.ensureStarted(micConfigFrom(null));
-      capture.startManual();
-      captureRef.current = capture;
-      setRecording(true);
-      setStartingRec(false);
-      setRecSeconds(0);
-      setOrbActivity("listening");
-      if (recTimerRef.current) window.clearInterval(recTimerRef.current);
-      recTimerRef.current = window.setInterval(() => setRecSeconds((s) => s + 1), 1000);
-      if (recAutoStopRef.current) window.clearTimeout(recAutoStopRef.current);
-      recAutoStopRef.current = window.setTimeout(() => stopTalkingRef.current(), 20_000);
-    } catch {
-      setStartingRec(false);
-      pushMessage(
-        "system",
-        isNativeWrapper
-          ? "No se pudo abrir el micrófono. Revisa el permiso de la app XARMAN: Ajustes → Aplicaciones → XARMAN → Permisos → Micrófono → Permitir mientras se usa la app. Si ya está permitido, cierra y vuelve a abrir la app."
-          : "No se pudo abrir el micrófono del celular. Revisa el permiso de micrófono del navegador: icono de configuración junto a la dirección → Permisos → Micrófono → Permitir.",
-      );
-      setOrbActivity("idle");
-    }
-  }
-
-  async function stopTalkingAndSend() {
-    if (!recording) return;
-    setRecording(false);
-    if (recTimerRef.current) window.clearInterval(recTimerRef.current);
-    if (recAutoStopRef.current) window.clearTimeout(recAutoStopRef.current);
-    recTimerRef.current = null;
-    recAutoStopRef.current = null;
-    const capture = captureRef.current;
-    captureRef.current = null;
-    if (!capture) return;
-    const wav = capture.stopManual();
-    void capture.close();
-    if (!wav) {
-      pushMessage("system", "La grabación fue demasiado corta. Inténtalo de nuevo.");
-      setOrbActivity("idle");
-      return;
-    }
+  async function transcribeAndSendBase64(audioBase64: string) {
     setTranscribing(true);
     setOrbActivity("thinking");
     try {
-      const audioBase64 = await blobToBase64(wav);
       const { text } = await remoteFetch<{ text: string }>("/remote-api/transcribe", {
         method: "POST",
         body: JSON.stringify({ audioBase64, mime: "audio/wav" }),
@@ -723,6 +690,101 @@ export default function RemoteApp() {
       await sendCommand(clean);
     } catch (error) {
       setTranscribing(false);
+      pushMessage("system", error instanceof Error ? error.message : "No se pudo transcribir el audio.");
+      setOrbActivity("idle");
+    }
+  }
+
+  function startRecordTimer() {
+    setRecSeconds(0);
+    setOrbActivity("listening");
+    if (recTimerRef.current) window.clearInterval(recTimerRef.current);
+    recTimerRef.current = window.setInterval(() => setRecSeconds((s) => s + 1), 1000);
+    if (recAutoStopRef.current) window.clearTimeout(recAutoStopRef.current);
+    recAutoStopRef.current = window.setTimeout(() => stopTalkingRef.current(), 20_000);
+  }
+
+  async function startTalking() {
+    if (recording || startingRec || transcribing || sendingRef.current) return;
+    if (hasNativeRecorder) {
+      let started = false;
+      try {
+        started = Boolean(window.XarmanNative?.startRecording?.());
+      } catch {
+        started = false;
+      }
+      if (!started) {
+        pushMessage(
+          "system",
+          "No se pudo iniciar el micrófono. Si Android pidió permiso, acéptalo y toca Hablar de nuevo; si no, revisa Ajustes → Aplicaciones → XARMAN → Permisos → Micrófono.",
+        );
+        setOrbActivity("idle");
+        return;
+      }
+      setStartingRec(false);
+      setRecording(true);
+      startRecordTimer();
+      return;
+    }
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+      pushMessage("system", "Para hablar por micrófono abre la versión HTTPS e instala el certificado XARMAN.");
+      return;
+    }
+    setStartingRec(true);
+    try {
+      const capture = new VoiceCapture();
+      await capture.ensureStarted(micConfigFrom(null));
+      capture.startManual();
+      captureRef.current = capture;
+      setRecording(true);
+      setStartingRec(false);
+      startRecordTimer();
+    } catch {
+      setStartingRec(false);
+      pushMessage(
+        "system",
+        "No se pudo abrir el micrófono del celular. Revisa el permiso de micrófono del navegador: icono de configuración junto a la dirección → Permisos → Micrófono → Permitir.",
+      );
+      setOrbActivity("idle");
+    }
+  }
+
+  async function stopTalkingAndSend() {
+    if (!recording) return;
+    setRecording(false);
+    if (recTimerRef.current) window.clearInterval(recTimerRef.current);
+    if (recAutoStopRef.current) window.clearTimeout(recAutoStopRef.current);
+    recTimerRef.current = null;
+    recAutoStopRef.current = null;
+    if (hasNativeRecorder) {
+      let audioBase64 = "";
+      try {
+        audioBase64 = String(window.XarmanNative?.stopRecording?.() ?? "");
+      } catch {
+        audioBase64 = "";
+      }
+      if (!audioBase64 || audioBase64.length < 200) {
+        pushMessage("system", "La grabación fue demasiado corta. Inténtalo de nuevo.");
+        setOrbActivity("idle");
+        return;
+      }
+      await transcribeAndSendBase64(audioBase64);
+      return;
+    }
+    const capture = captureRef.current;
+    captureRef.current = null;
+    if (!capture) return;
+    const wav = capture.stopManual();
+    void capture.close();
+    if (!wav) {
+      pushMessage("system", "La grabación fue demasiado corta. Inténtalo de nuevo.");
+      setOrbActivity("idle");
+      return;
+    }
+    try {
+      const audioBase64 = await blobToBase64(wav);
+      await transcribeAndSendBase64(audioBase64);
+    } catch (error) {
       pushMessage("system", error instanceof Error ? error.message : "No se pudo transcribir el audio.");
       setOrbActivity("idle");
     }
@@ -902,7 +964,7 @@ export default function RemoteApp() {
     );
   }
 
-  const voiceSupported = Boolean(secureContext && navigator.mediaDevices?.getUserMedia);
+  const voiceSupported = hasNativeRecorder || Boolean(secureContext && navigator.mediaDevices?.getUserMedia);
   const busy = sending || Boolean(serverState?.busy);
   const hintLine =
     toolStatus ||
