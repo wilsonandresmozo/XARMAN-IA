@@ -1736,9 +1736,10 @@ export default function SettingsModal({
                     </strong>
                     <small>
                       Si alguien toca físicamente el PC, la esfera roja se vuelve gigante a
-                      pantalla completa y no se puede minimizar ni cerrar desde el PC, sin voz
-                      ni texto para no interrumpir la música; XARMAN también se pone rojo en el
-                      HUD y el celular. Sigue bloqueada hasta que
+                      pantalla completa con el texto «¡Me estás tocando sin autorización!» y no
+                      se puede minimizar ni cerrar desde el PC; no reproduce voz para no
+                      interrumpir la música. XARMAN también se pone rojo en el HUD y el celular.
+                      Sigue bloqueada hasta que
                       autorices desde el celular con el botón «Te autorizo» o diciendo «te
                       autorizo»; entonces se quita y el guardián se pausa 2
                       minutos. Antes de tocar el PC puedes decir desde el celular «voy a

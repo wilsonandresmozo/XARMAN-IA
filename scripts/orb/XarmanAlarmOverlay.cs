@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Input;
@@ -288,6 +289,8 @@ namespace XarmanAlarmUI
             Point c = new Point(w / 2.0, h / 2.0);
             double side = Math.Min(w, h);
             double radius = side * 0.40;
+            double dpi = 1.0;
+            try { dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip; } catch { }
 
             // Halo rojo de fondo
             var halo = new RadialGradientBrush();
@@ -350,6 +353,20 @@ namespace XarmanAlarmUI
 
             Pen inner = new Pen(new SolidColorBrush(C(170, 255, 200, 200)), Math.Max(1.0, side * 0.003));
             dc.DrawEllipse(null, inner, c, radius * 0.58, radius * 0.58);
+
+            // Letrero unico debajo de la esfera (sin voz)
+            FormattedText msg = new FormattedText(
+                "\u00A1ME EST\u00C1S TOCANDO SIN AUTORIZACI\u00D3N!",
+                CultureInfo.InvariantCulture,
+                FlowDirection.LeftToRight,
+                new Typeface("Consolas"),
+                Math.Max(20.0, side * 0.034),
+                new SolidColorBrush(C(235, 255, 190, 200)),
+                dpi
+            );
+            double msgX = Math.Max(24.0, (w - msg.Width) / 2.0);
+            double msgY = h - Math.Max(64.0, side * 0.11);
+            dc.DrawText(msg, new Point(msgX, msgY));
         }
 
         private static void DrawArc(DrawingContext dc, Pen pen, Point c, double r, double start, double sweep)

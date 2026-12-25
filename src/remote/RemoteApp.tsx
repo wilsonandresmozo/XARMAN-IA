@@ -1059,7 +1059,7 @@ export default function RemoteApp() {
       {guardianAlarm && (
         <div className="remote-alarm-banner">
           <div className="remote-alarm-text">
-            <strong>Alarma activada</strong>
+            <strong>¡Me estás tocando sin autorización!</strong>
           </div>
           <button
             type="button"
