@@ -17,8 +17,7 @@ import type { Store } from "./state";
 
 const COOLDOWN_MS = 25_000;
 export const GUARDIAN_PAUSE_MS = 2 * 60 * 1000;
-export const GUARDIAN_PHRASE =
-  "¡Me estás tocando sin autorización! ¡Señor, me están tocando sin autorización! ¡Tú no eres mi dueño!";
+export const GUARDIAN_PHRASE = "¡Me estás tocando sin autorización!";
 
 function normalizePhrase(text: string): string {
   return String(text ?? "")

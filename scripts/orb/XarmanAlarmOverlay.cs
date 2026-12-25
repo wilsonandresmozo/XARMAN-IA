@@ -354,27 +354,19 @@ namespace XarmanAlarmUI
             Pen inner = new Pen(new SolidColorBrush(C(170, 255, 200, 200)), Math.Max(1.0, side * 0.003));
             dc.DrawEllipse(null, inner, c, radius * 0.58, radius * 0.58);
 
-            // Texto HUD discreto
-            FormattedText title = new FormattedText(
-                "XARMAN // ACCESO RESTRINGIDO",
+            // Texto unico y breve
+            FormattedText msg = new FormattedText(
+                "\u00A1ME EST\u00C1S TOCANDO SIN AUTORIZACI\u00D3N!",
                 CultureInfo.InvariantCulture,
                 FlowDirection.LeftToRight,
                 new Typeface("Consolas"),
-                Math.Max(16.0, side * 0.028),
-                new SolidColorBrush(C(220, 255, 160, 170)),
+                Math.Max(20.0, side * 0.034),
+                new SolidColorBrush(C(235, 255, 190, 200)),
                 dpi
             );
-            dc.DrawText(title, new Point(24, h - 76));
-            FormattedText sub = new FormattedText(
-                "AUTORIZACION REQUERIDA DESDE EL CELULAR",
-                CultureInfo.InvariantCulture,
-                FlowDirection.LeftToRight,
-                new Typeface("Consolas"),
-                Math.Max(11.0, side * 0.017),
-                new SolidColorBrush(C(170, 255, 130, 140)),
-                dpi
-            );
-            dc.DrawText(sub, new Point(24, h - 42));
+            double msgX = Math.Max(24.0, (w - msg.Width) / 2.0);
+            double msgY = h - Math.Max(64.0, side * 0.11);
+            dc.DrawText(msg, new Point(msgX, msgY));
         }
 
         private static void DrawArc(DrawingContext dc, Pen pen, Point c, double r, double start, double sweep)

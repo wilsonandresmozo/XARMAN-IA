@@ -513,7 +513,7 @@ export default function RemoteApp() {
     source.addEventListener("agent-event", onAgentEvent);
     const onGuardianTamper = () => {
       setGuardianAlarm(true);
-      pushMessage("system", "🚨 ¡Señor, alguien está tocando el PC sin autorización! ¡Tú no eres mi dueño!");
+      pushMessage("system", "¡Me estás tocando sin autorización!");
       setOrbActivity("error");
       try {
         navigator.vibrate?.([220, 100, 220, 100, 350]);
@@ -1060,15 +1060,14 @@ export default function RemoteApp() {
       {guardianAlarm && (
         <div className="remote-alarm-banner">
           <div className="remote-alarm-text">
-            <strong>🚨 ALGUIEN ESTÁ TOCANDO EL PC</strong>
-            <small>Pantalla roja activada. Autoriza para quitarla y pausar el guardián.</small>
+            <strong>¡Me estás tocando sin autorización!</strong>
           </div>
           <button
             type="button"
             className="remote-alarm-btn"
             onClick={() => void authorizeGuardianFromPhone()}
           >
-            Te autorizo · quitar alarma
+            Te autorizo
           </button>
         </div>
       )}
