@@ -24,7 +24,6 @@ import {
   syncRemote,
   type RemoteHost,
 } from "./remote";
-import { bassBoostStatus, setBassBoost, toggleBassBoost } from "./audioFx";
 import { disposeGuardian, syncGuardian, triggerGuardianAlarm } from "./guardian";
 import { registerRestartHandler } from "./lifecycle";
 import { stopPcSpeech } from "./pcSpeech";
@@ -835,24 +834,6 @@ async function handleApi(
     const key = decodeURIComponent(parts[3]);
     store.removeFact(category, key);
     sendJson(res, 200, { facts: store.memory.facts });
-    return;
-  }
-
-  if (pathname === "/api/audio/bass" && method === "GET") {
-    sendJson(res, 200, bassBoostStatus(store));
-    return;
-  }
-
-  if (pathname === "/api/audio/bass" && method === "POST") {
-    const body = await readJson<{ enabled?: boolean; toggle?: boolean }>(req);
-    try {
-      const status =
-        typeof body.enabled === "boolean" ? setBassBoost(store, body.enabled) : toggleBassBoost(store);
-      sendJson(res, 200, status);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      sendJson(res, 400, { error: message });
-    }
     return;
   }
 

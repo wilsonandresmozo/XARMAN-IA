@@ -21,7 +21,6 @@ XARMAN es una aplicación de escritorio para Windows que conversa contigo por te
 - **Control total de ventanas y pantalla**: lista y enfoca cualquier ventana (incluidas varias ventanas del mismo navegador como Brave), las minimiza/maximiza/restaura/cierra/mueve, cambia entre ventanas, lee la interfaz con **UI Automation** (`inspect_window`) o el texto visible con **OCR de Windows** (`read_screen`) y actúa con **ratón y teclado reales** (`mouse_action`, `keyboard_action`): hacer clic en un video de YouTube, abrir la biblioteca de Steam, escribir en cualquier app o usar atajos de teclado. Un **agente de escritorio persistente** mantiene UI Automation/OCR cargados para responder en milisegundos.
 - **Multi-proveedor compatible OpenAI**: OpenAI, OpenCode Go (suscripción mensual), OpenCode Zen (modelos gratuitos y de pago) o cualquier endpoint propio (Ollama, LM Studio, OpenRouter…).
 - **Híbrido con OpenCode**: herramienta `delegate_to_opencode` para delegar tareas largas de programación/edición al CLI de OpenCode si está instalado.
-- **Modo bajo (Bass Boost) con Equalizer APO**: botón/orden para realzar graves en todo el audio del PC. Con Equalizer APO instalado, XARMAN escribe el preset de bajos en `config\xarman_bass.txt` y lo activa o desactiva al instante; hay botón en la barra de la ventana principal, botón `≈` en los controles rápidos del celular y la herramienta `set_bass_boost` («modo bajo», «más bajo», «quita el bajo»).
 - **Automodificación**: XARMAN puede modificar su propio código fuente con `self_modify` (interfaz React, servidor Node, scripts, pruebas y documentación) siguiendo instrucciones en lenguaje natural; el agente OpenCode CLI hace los cambios dentro de la carpeta del proyecto, pasa `npm run typecheck` y `npm run build`, y `restart_xarman` reinicia la app para aplicar la versión nueva. Detecta automáticamente el OpenCode CLI de OpenCode Desktop (`%LOCALAPPDATA%\\Programs\\ai.opencode.desktop\\opencode-cli.exe`).
 - **Autonomía configurable (Ajustes → Agente y seguridad)**:
   - 🟢 `safe`: lectura, abrir apps/webs, `play_music`, capturas, info del PC → siempre automático.
@@ -100,7 +99,6 @@ flowchart LR
 | `delegate_to_opencode` | 🟡 confirm | Delega una tarea al CLI de OpenCode en un proyecto externo. |
 | `self_modify` | 🟡 confirm | Modifica el código fuente de XARMAN con OpenCode CLI, verifica TypeScript y compila. |
 | `restart_xarman` | 🟡 confirm | Reinicia XARMAN de forma ordenada tras unos segundos para aplicar cambios. |
-| `set_bass_boost` | 🟢 safe | Activa, desactiva o alterna el modo bajo (Bass Boost) con Equalizer APO. |
 | `run_powershell` | 🔴 danger | Ejecuta PowerShell con timeout y salida capturada. |
 
 ---

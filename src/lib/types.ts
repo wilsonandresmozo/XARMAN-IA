@@ -159,13 +159,6 @@ export interface SpeechOut {
   mime: string;
 }
 
-export interface BassBoostStatus {
-  installed: boolean;
-  available: boolean;
-  enabled: boolean;
-  config_dir: string | null;
-}
-
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant" | "system";

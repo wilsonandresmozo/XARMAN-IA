@@ -43,10 +43,8 @@ async function main(): Promise<void> {
       "las herramientas de control de ventanas, pantalla, ratón y teclado están registradas",
     );
     check(
-      ["self_modify", "restart_xarman", "set_bass_boost"].every((name) =>
-        schemas.includes(`"name":"${name}"`),
-      ),
-      "las herramientas de automodificación, reinicio y modo bajo están registradas",
+      ["self_modify", "restart_xarman"].every((name) => schemas.includes(`"name":"${name}"`)),
+      "las herramientas de automodificación y reinicio están registradas",
     );
 
     const opencode = resolveApplication("opencode");

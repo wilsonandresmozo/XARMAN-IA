@@ -14,7 +14,6 @@ import {
   User,
   Volume2,
   VolumeX,
-  Waves,
   Wifi,
   WifiOff,
   Wrench,
@@ -44,7 +43,6 @@ import {
 } from "./lib/addressing";
 import type {
   ActivityState,
-  BassBoostStatus,
   ChatMessage,
   ChatReply,
   PermissionDecision,
@@ -171,7 +169,6 @@ export default function App() {
   const [pendingConfirm, setPendingConfirm] = useState(false);
   const [awaitingCommand, setAwaitingCommand] = useState(false);
   const [recording, setRecording] = useState(false);
-  const [bass, setBass] = useState<BassBoostStatus | null>(null);
   const [guardianAlarm, setGuardianAlarm] = useState(false);
   const [connected, setConnected] = useState(true);
   const [loading, setLoading] = useState(true);
@@ -282,35 +279,6 @@ export default function App() {
     setView(next);
     viewRef.current = next;
   }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    void api
-      .getBassBoost()
-      .then((status) => {
-        if (!cancelled) setBass(status);
-      })
-      .catch(() => {
-        /* Equalizer APO puede no estar instalado aún */
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const toggleBass = useCallback(async () => {
-    try {
-      const next = await api.setBassBoost();
-      setBass(next);
-      showToast(
-        next.enabled
-          ? "Modo bajo activado: graves reforzados en todo el audio del PC."
-          : "Modo bajo desactivado.",
-      );
-    } catch (error) {
-      showToast(errorMessage(error));
-    }
-  }, [showToast]);
 
   const stopAudio = useCallback(() => {
     speechSeqRef.current++;
@@ -1697,24 +1665,6 @@ export default function App() {
               aria-label="Alternar voz de respuestas"
             >
               {autoSpeak ? <Volume2 size={18} /> : <VolumeX size={18} />}
-            </button>
-
-            <button
-              type="button"
-              className={`icon-toggle bass-toggle ${bass?.enabled ? "on" : "off"}`}
-              onClick={() => void toggleBass()}
-              disabled={!bass?.available}
-              title={
-                !bass?.available
-                  ? "Modo bajo: instala Equalizer APO para activarlo"
-                  : bass.enabled
-                    ? "Modo bajo activado (clic para desactivar)"
-                    : "Activar modo bajo (Bass Boost)"
-              }
-              aria-label="Alternar modo bajo"
-              aria-pressed={bass?.enabled === true}
-            >
-              <Waves size={18} />
             </button>
 
             <button
