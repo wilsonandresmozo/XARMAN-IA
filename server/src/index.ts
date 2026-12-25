@@ -25,7 +25,9 @@ import {
   type RemoteHost,
 } from "./remote";
 import { disposeGuardian, syncGuardian, triggerGuardianAlarm } from "./guardian";
+import { registerRestartHandler } from "./lifecycle";
 import { stopPcSpeech } from "./pcSpeech";
+import { xarmanProjectRoot } from "./project";
 import {
   deleteVoiceprint,
   enrollSpeaker,
@@ -1015,8 +1017,12 @@ server.listen(PORT, HOST, () => {
   }
 });
 
-function shutdown(): void {
+function shutdown(restart = false): void {
   cancelShutdownTimer();
+  if (restartTimer) {
+    clearTimeout(restartTimer);
+    restartTimer = null;
+  }
   void stopRemoteServers();
   try {
     stopPcSpeech();
@@ -1044,9 +1050,54 @@ function shutdown(): void {
     /* ignorar */
   }
   closeAllEvents();
+  if (restart) {
+    try {
+      const root = xarmanProjectRoot();
+      const entry = path.join(root, "server-dist", "index.cjs");
+      const helper = path.join(root, "scripts", "restart-xarman.ps1");
+      if (fs.existsSync(entry) && fs.existsSync(helper)) {
+        const args = [
+          "-NoProfile",
+          "-NonInteractive",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-File",
+          helper,
+          "-NodePath",
+          process.execPath,
+          "-Entry",
+          entry,
+          "-Root",
+          root,
+          "-WaitMs",
+          "800",
+        ];
+        if (NO_OPEN) args.push("-NoWindowClose");
+        const launcher = spawn("powershell", args, {
+          cwd: root,
+          detached: true,
+          stdio: "ignore",
+          windowsHide: true,
+        });
+        launcher.unref();
+      }
+    } catch {
+      /* si falla el lanzador, al menos se cierra la instancia actual */
+    }
+  }
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 1500).unref();
 }
 
-process.on("SIGINT", shutdown);
-process.on("SIGTERM", shutdown);
+let restartTimer: NodeJS.Timeout | null = null;
+registerRestartHandler((delayMs) => {
+  if (restartTimer) clearTimeout(restartTimer);
+  restartTimer = setTimeout(() => {
+    restartTimer = null;
+    shutdown(true);
+  }, delayMs);
+  restartTimer.unref?.();
+});
+
+process.on("SIGINT", () => shutdown());
+process.on("SIGTERM", () => shutdown());

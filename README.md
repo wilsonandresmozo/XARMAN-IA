@@ -21,6 +21,7 @@ XARMAN es una aplicación de escritorio para Windows que conversa contigo por te
 - **Control total de ventanas y pantalla**: lista y enfoca cualquier ventana (incluidas varias ventanas del mismo navegador como Brave), las minimiza/maximiza/restaura/cierra/mueve, cambia entre ventanas, lee la interfaz con **UI Automation** (`inspect_window`) o el texto visible con **OCR de Windows** (`read_screen`) y actúa con **ratón y teclado reales** (`mouse_action`, `keyboard_action`): hacer clic en un video de YouTube, abrir la biblioteca de Steam, escribir en cualquier app o usar atajos de teclado. Un **agente de escritorio persistente** mantiene UI Automation/OCR cargados para responder en milisegundos.
 - **Multi-proveedor compatible OpenAI**: OpenAI, OpenCode Go (suscripción mensual), OpenCode Zen (modelos gratuitos y de pago) o cualquier endpoint propio (Ollama, LM Studio, OpenRouter…).
 - **Híbrido con OpenCode**: herramienta `delegate_to_opencode` para delegar tareas largas de programación/edición al CLI de OpenCode si está instalado.
+- **Automodificación**: XARMAN puede modificar su propio código fuente con `self_modify` (interfaz React, servidor Node, scripts, pruebas y documentación) siguiendo instrucciones en lenguaje natural; el agente OpenCode CLI hace los cambios dentro de la carpeta del proyecto, pasa `npm run typecheck` y `npm run build`, y `restart_xarman` reinicia la app para aplicar la versión nueva. Detecta automáticamente el OpenCode CLI de OpenCode Desktop (`%LOCALAPPDATA%\\Programs\\ai.opencode.desktop\\opencode-cli.exe`).
 - **Autonomía configurable (Ajustes → Agente y seguridad)**:
   - 🟢 `safe`: lectura, abrir apps/webs, `play_music`, capturas, info del PC → siempre automático.
   - **Modo Autónomo (por defecto)**: también cierra apps, escribe archivos y ejecuta PowerShell **sin pedir permiso** (para usarlo desde otra habitación). Guardarraíles: PowerShell bloquea automáticamente comandos catastróficos (formatear discos, `diskpart`, borrar `Windows`/raíz/`Users`, desactivar seguridad…), el sandbox de archivos sigue activo y todo queda en auditoría.
@@ -95,7 +96,9 @@ flowchart LR
 | `take_screenshot` | 🟢 safe | Captura la pantalla principal en `Imágenes/Xarman`. |
 | `remember_fact` | 🟢 safe | Guarda un hecho duradero en la memoria. |
 | `write_text_file` | 🟡 confirm | Crea/sobrescribe archivos dentro del home. |
-| `delegate_to_opencode` | 🟡 confirm | Delega una tarea al CLI de OpenCode. |
+| `delegate_to_opencode` | 🟡 confirm | Delega una tarea al CLI de OpenCode en un proyecto externo. |
+| `self_modify` | 🟡 confirm | Modifica el código fuente de XARMAN con OpenCode CLI, verifica TypeScript y compila. |
+| `restart_xarman` | 🟡 confirm | Reinicia XARMAN de forma ordenada tras unos segundos para aplicar cambios. |
 | `run_powershell` | 🔴 danger | Ejecuta PowerShell con timeout y salida capturada. |
 
 ---
@@ -221,9 +224,11 @@ Además de la PWA instalable, el repositorio incluye una app Android mínima en 
 - **Privacidad**: modelo ONNX CAM++ (`%APPDATA%\Xarman\models\speaker\campplus_zh_en.onnx`, se descarga una vez) ejecutado con `onnxruntime` en el entorno de voz local. La huella es un vector normalizado de 192 números en `voiceprint.json`; no se guarda ningún audio. Se puede borrar con el botón de papelera.
 - El micrófono manual (botón o `Ctrl+Espacio`) no aplica el filtro de voz, para que siempre puedas dar una orden puntual aunque estés afónico o con ruido.
 
-### OpenCode híbrido (opcional)
+### OpenCode híbrido y automodificación (opcional)
 
-Si instalas el CLI de OpenCode y lo tienes en el `PATH`, Xarman puede delegarle tareas largas (crear una app, refactorizar un proyecto…) mediante `delegate_to_opencode`. El comando se configura en **Ajustes → Agente y seguridad**.
+Si instalas el CLI de OpenCode, Xarman puede delegarle tareas largas (crear una app, refactorizar un proyecto…) mediante `delegate_to_opencode`. El comando se configura en **Ajustes → Agente y seguridad**; si lo dejas como `opencode`, XARMAN también busca automáticamente el CLI de OpenCode Desktop (`%LOCALAPPDATA%\Programs\ai.opencode.desktop\opencode-cli.exe`).
+
+**Automodificación (`self_modify`)**: pídele en lenguaje natural que cambie su propio comportamiento, por ejemplo «modifica tu código para que el orbe sea más grande» o «agrega un botón en Ajustes para…». XARMAN pasa una especificación completa al agente OpenCode CLI dentro de la carpeta del proyecto; el agente edita `src/`, `server/src/`, `scripts/`, `tests/` y `README.md`, ejecuta las pruebas y XARMAN verifica al final `npm run typecheck` y `npm run build`. No toca `%APPDATA%\Xarman`, claves ni secretos, y no hace commit/push. Si el cambio compila, XARMAN puede llamar a `restart_xarman` (por defecto espera 7 s, configurable entre 2 y 30 s): cierra la ventana actual y lanza una instancia nueva con el código actualizado. Respeta el modo de permisos: en **Autónomo** se ejecuta sin diálogo; en **Semi-autónomo** o **Preguntar siempre** pide confirmación antes de modificar el código. Requiere el CLI de OpenCode instalado (el de OpenCode Desktop sirve) y puede tardar varios minutos según el tamaño del cambio.
 
 ### Datos locales
 

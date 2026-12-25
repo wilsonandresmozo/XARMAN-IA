@@ -13,6 +13,8 @@ import {
   readScreenText,
   type DesktopWindow,
 } from "./desktop";
+import { scheduleXarmanRestart } from "./lifecycle";
+import { isXarmanProject, xarmanProjectRoot } from "./project";
 import type { Store } from "./state";
 
 export type Risk = "safe" | "confirm" | "danger";
@@ -374,6 +376,38 @@ export function toolSpecs(): ToolSpec[] {
           },
         },
         required: ["goal"],
+      },
+      risk: "confirm",
+    },
+    {
+      name: "self_modify",
+      description:
+        "Modifica el propio código fuente de XARMAN (interfaz React, servidor Node, scripts, pruebas y documentación) siguiendo una instrucción del usuario. Usa el agente de programación OpenCode CLI dentro de la carpeta del proyecto, aplica los cambios, ejecuta las pruebas y compila. Úsala cuando el usuario pida cambiar, corregir o agregar funciones a XARMAN (apariencia, voces, alarmas, control remoto, herramientas, comportamiento). Puede tardar varios minutos.",
+      parameters: {
+        type: "OBJECT",
+        properties: {
+          goal: {
+            type: "STRING",
+            description:
+              "Instrucción completa y autocontenida para modificar XARMAN: qué debe hacer, textos exactos si aplican, ejemplos, restricciones y qué conservar.",
+          },
+        },
+        required: ["goal"],
+      },
+      risk: "confirm",
+    },
+    {
+      name: "restart_xarman",
+      description:
+        "Reinicia XARMAN de forma ordenada tras unos segundos para aplicar cambios de código ya compilados (por ejemplo después de self_modify). La ventana actual se cierra y se abre una nueva con la versión actualizada.",
+      parameters: {
+        type: "OBJECT",
+        properties: {
+          delay_seconds: {
+            type: "NUMBER",
+            description: "Segundos antes de reiniciar (por defecto 7; mínimo 2, máximo 30).",
+          },
+        },
       },
       risk: "confirm",
     },
@@ -869,6 +903,10 @@ export async function executeTool(
       return toolRememberFact(store, args);
     case "delegate_to_opencode":
       return toolDelegateToOpencode(store, args);
+    case "self_modify":
+      return toolSelfModify(store, args);
+    case "restart_xarman":
+      return toolRestartXarman(args);
     default:
       throw new Error(`Herramienta desconocida: ${name}`);
   }
@@ -1385,29 +1423,160 @@ function toolRememberFact(store: Store, args: Record<string, unknown>): string {
   return `Recordado: [${category || "notes"}] ${key} = ${value}`;
 }
 
+async function resolveOpencodeCli(store: Store): Promise<string | null> {
+  const configured = String(store.settings.opencode_command || "opencode")
+    .trim()
+    .replace(/^["']|["']$/g, "");
+  const local = process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
+  const isPathLike = Boolean(
+    configured && (configured.includes("\\") || configured.includes("/") || /^[a-z]:/i.test(configured)),
+  );
+  const isDefaultName = !configured || /^opencode(-cli)?(\.exe|\.cmd)?$/i.test(configured);
+  const candidates: string[] = [];
+  if (isPathLike) candidates.push(configured);
+  if (isDefaultName) {
+    candidates.push(
+      path.join(local, "Programs", "ai.opencode.desktop", "opencode-cli.exe"),
+      path.join(local, "Programs", "OpenCode", "opencode-cli.exe"),
+      path.join(local, "Programs", "opencode", "opencode-cli.exe"),
+      path.join(local, "Programs", "ai.opencode.desktop", "opencode.exe"),
+    );
+  }
+  for (const candidate of candidates) {
+    try {
+      if (candidate && fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate;
+    } catch {
+      /* seguir buscando */
+    }
+  }
+  const names = isDefaultName
+    ? [configured, "opencode-cli.exe", "opencode.exe", "opencode"]
+    : [configured];
+  for (const name of names) {
+    if (!name || /[&|;<>^%"\r\n]/.test(name)) continue;
+    const found = await runProcess("cmd", ["/C", `where ${name}`], { timeoutMs: 8000 });
+    if (found.code !== 0) continue;
+    const hit = found.stdout
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) => line && fs.existsSync(line));
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function parseOpencodeText(stdout: string): string {
+  const texts: string[] = [];
+  for (const line of stdout.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("{")) continue;
+    try {
+      const event = JSON.parse(trimmed) as {
+        type?: string;
+        part?: { type?: string; text?: string };
+      };
+      if (event.type === "text" && typeof event.part?.text === "string") {
+        texts.push(event.part.text);
+      }
+    } catch {
+      /* línea no JSON */
+    }
+  }
+  return texts.join("\n").trim();
+}
+
+async function runOpencodeAgent(
+  store: Store,
+  prompt: string,
+  cwd: string,
+  timeoutMs: number,
+): Promise<string> {
+  const cli = await resolveOpencodeCli(store);
+  if (!cli) {
+    throw new Error(
+      "OpenCode CLI no está instalado o no se encontró. Instala OpenCode Desktop/CLI o escribe su ruta en Ajustes → Agente y seguridad → Comando de OpenCode CLI.",
+    );
+  }
+  const safePrompt = prompt.replace(/\0/g, "").slice(0, 14_000);
+  const result = await runProcess(
+    cli,
+    ["run", "--auto", "--archived", "--format", "json", safePrompt],
+    { cwd, timeoutMs },
+  );
+  const { text, code } = combineOutput(result);
+  if (result.timedOut) {
+    throw new Error(`OpenCode superó el tiempo límite (${Math.round(timeoutMs / 1000)} s); la tarea fue cancelada.`);
+  }
+  if (code !== 0) {
+    throw new Error(`OpenCode terminó con error (código ${code ?? -1}):\n${truncate(text, 6000)}`);
+  }
+  const summary = parseOpencodeText(result.stdout) || truncate(text, 6000);
+  return summary.slice(0, 8000);
+}
+
 async function toolDelegateToOpencode(store: Store, args: Record<string, unknown>): Promise<string> {
   const goal = argStr(args, "goal");
   if (!goal) throw new Error("Falta el parámetro 'goal'.");
-  const command = store.settings.opencode_command || "opencode";
-  if (/[&|;<>^%"\r\n]/.test(command)) {
-    throw new Error("El comando de OpenCode configurado contiene caracteres no permitidos.");
+  const summary = await runOpencodeAgent(store, goal, os.homedir(), 300_000);
+  return `[OpenCode]\n${truncate(summary, 8000)}`;
+}
+
+async function toolSelfModify(store: Store, args: Record<string, unknown>): Promise<string> {
+  const goal = argStr(args, "goal");
+  if (!goal) throw new Error("Falta el parámetro 'goal'.");
+  if (goal.length > 6000) throw new Error("La instrucción es demasiado larga (máximo 6.000 caracteres).");
+  const root = xarmanProjectRoot();
+  if (!isXarmanProject(root)) {
+    throw new Error(`No encontré el código fuente de XARMAN en la carpeta del proyecto (${root}).`);
   }
 
-  const where = await runProcess("cmd", ["/C", "where", command], { timeoutMs: 8000 });
-  if (where.code !== 0) {
-    throw new Error(
-      `OpenCode CLI ('${command}') no está instalado o no está en el PATH. Instálalo y vuelve a intentarlo.`,
-    );
+  const prompt =
+    `Estás trabajando en el código fuente de XARMAN, un asistente de escritorio para Windows ` +
+    `(React + TypeScript + Node + scripts PowerShell/Python) ubicado en esta carpeta (${root}).\n` +
+    `El usuario de XARMAN dio esta instrucción para modificar la propia aplicación:\n` +
+    `"""\n${goal}\n"""\n\n` +
+    `Trabaja de forma autónoma y completa:\n` +
+    `1. Explora el código necesario (src/, server/src/, scripts/, tests/, README.md) y haz cambios quirúrgicos compatibles con la arquitectura y el estilo existentes.\n` +
+    `2. Implementa el cambio pedido de punta a punta (backend, UI, ajustes, scripts, pruebas y documentación si aplica), sin dejar TODO ni stubs ni funciones falsas.\n` +
+    `3. Mantén la interfaz y la voz en español, y conserva todo lo que ya funciona. No toques datos de usuario en %APPDATA%\\Xarman, claves, secretos ni archivos .env. No hagas git commit ni git push. No cierres ni reinicies XARMAN.\n` +
+    `4. Ejecuta las pruebas relevantes y verifica que \`npm run typecheck\` y \`npm run build\` terminen correctamente.\n` +
+    `5. Al final responde en español con un resumen breve y concreto de lo que cambiaste, los archivos tocados y qué pruebas pasaron.\n`;
+
+  const summary = await runOpencodeAgent(store, prompt, root, 600_000);
+
+  // Verificación final independiente: el cambio debe compilar y tipar bien.
+  for (const command of ["npm run typecheck", "npm run build"]) {
+    const check = await runProcess("cmd", ["/C", command], { cwd: root, timeoutMs: 240_000 });
+    if (check.timedOut) {
+      throw new Error(`El cambio se aplicó pero '${command}' superó el tiempo límite.`);
+    }
+    if (check.code !== 0) {
+      const { text } = combineOutput(check);
+      throw new Error(
+        `El cambio se aplicó pero falló '${command}' (código ${check.code ?? -1}). Corrige el error:\n${truncate(text, 4000)}`,
+      );
+    }
   }
 
-  const safeGoal = goal.replace(/"/g, "'").replace(/[\r\n]+/g, " ").slice(0, 4000);
-  const result = await runProcess("cmd", ["/C", `${command} run "${safeGoal}"`], {
-    cwd: os.homedir(),
-    timeoutMs: 240_000,
-  });
-  if (result.timedOut) {
-    throw new Error("OpenCode superó el tiempo límite de 240s; la tarea fue cancelada.");
+  let changed = "";
+  try {
+    const status = await runProcess("git", ["status", "--short"], { cwd: root, timeoutMs: 10_000 });
+    if (status.code === 0 && status.stdout.trim()) changed = status.stdout.trim().slice(0, 2000);
+  } catch {
+    /* sin git disponible */
   }
-  const { text, code } = combineOutput(result);
-  return `[OpenCode exit code: ${code ?? -1}]\n${truncate(text, 8000)}`;
+
+  return (
+    `XARMAN se modificó correctamente.\n\nResumen del agente de programación:\n${truncate(summary, 6000)}` +
+    (changed ? `\n\nArchivos con cambios:\n${changed}` : "") +
+    `\n\nTypeScript y compilación pasaron. Para aplicar los cambios en la instancia en ejecución usa restart_xarman.`
+  );
+}
+
+function toolRestartXarman(args: Record<string, unknown>): string {
+  const seconds = argInt(args, "delay_seconds", 7, 2, 30);
+  if (!scheduleXarmanRestart(seconds * 1000)) {
+    throw new Error("El reinicio ordenado solo está disponible ejecutando XARMAN como aplicación.");
+  }
+  return `Reinicio de XARMAN programado en ${seconds} segundos: la ventana actual se cerrará y se abrirá de nuevo con la versión actualizada.`;
 }

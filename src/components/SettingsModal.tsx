@@ -1383,16 +1383,22 @@ export default function SettingsModal({
                   />
                 </label>
                 <label className="field">
-                  <span>Comando de OpenCode CLI (delegación)</span>
+                  <span>Comando de OpenCode CLI (delegación y automodificación)</span>
                   <input
                     value={draft.opencode_command}
                     onChange={(e) =>
                       setDraft({ ...draft, opencode_command: e.target.value })
                     }
-                    placeholder="opencode"
+                    placeholder="opencode (se detecta OpenCode Desktop automáticamente)"
                     spellCheck={false}
                   />
                 </label>
+                <p className="card-hint">
+                  Con <strong>self_modify</strong> XARMAN puede modificar su propio código fuente
+                  siguiendo tus instrucciones (agente OpenCode CLI en la carpeta del proyecto) y
+                  con <strong>restart_xarman</strong> reiniciarse para aplicar los cambios. En
+                  modo Autónomo se ejecuta sin diálogo; en los otros modos pide confirmación.
+                </p>
                 <p className="card-hint">
                   En modo <strong>Autónomo</strong> XARMAN abre apps, reproduce música, cierra
                   ventanas, escribe archivos y ejecuta PowerShell sin preguntar (si estás fuera
