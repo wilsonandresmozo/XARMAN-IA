@@ -819,7 +819,14 @@ export default function App() {
       setActivity("thinking");
       startProgressTicker();
       let ackTimer: number | null = null;
-      if (opts?.voice) {
+      // Órdenes de decir/repetir texto: no agregar acuses hablados («Entendido, señor»);
+      // solo debe oírse la frase solicitada.
+      const literalSay =
+        /["'“”‘’«»`]/.test(text) ||
+        /^\s*(?:(?:oye|hola|xarman|xarma|por\s+favor)[\s,]+)*(?:(?:quiero|necesito|me\s+gustar[ií]a|puedes|podr[ií]as)\s+)?(?:que\s+)?(?:me\s+)?(?:diga|digas|digan|digame|d[ií]game|dime|dices|dice|decime|dec[ií]|di|repite|repitas|repitan|repetir|pronuncia|pronuncies|pronunciar|recita|recites|recitar|lee|leas|leer|decir)\b/i.test(
+          text,
+        );
+      if (opts?.voice && !literalSay) {
         const ack = buildVoiceAck(text);
         ackTimer = window.setTimeout(() => {
           ackTimer = null;

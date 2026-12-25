@@ -52,10 +52,10 @@ function scanQuotes(text: string): QuoteScan {
 }
 
 const SAY_VERB_RE =
-  /\b(?:decir|diga|digas|digame|d[ií]game|dime|di|repite|repitas|repetir|pronuncia|pronunciar|recita|recitar|lee|leer|anuncia|anunciar|grita|gritar|susurra|susurrar|exclama|exclamar)\b/i;
+  /\b(?:decir|diga|digas|digan|digame|d[ií]game|dime|dices|dice|decime|dec[ií]|di|dilo|dila|decirlo|decirla|repite|repitas|repitan|repetir|pronuncia|pronuncies|pronunciar|recita|recites|recitar|lee|leas|leer|anuncia|anunciar|menciona|mencionar|recalca|recalcar|grita|gritar|susurra|susurrar|exclama|exclamar)\b/i;
 
 const DIRECT_VERB_RE =
-  /\b(?:diga|digas|digame|d[ií]game|dime|di|repite|repitas|repetir|pronuncia|pronunciar|recita|recitar|lee|leer|decir)\b/i;
+  /\b(?:diga|digas|digan|digame|d[ií]game|dime|dices|dice|decime|dec[ií]|di|repite|repitas|repitan|repetir|pronuncia|pronuncies|pronunciar|recita|recites|recitar|lee|leas|leer|decir)\b/i;
 
 function joinQuoted(parts: string[]): string {
   let out = "";
@@ -72,6 +72,9 @@ function joinQuoted(parts: string[]): string {
 function cleanPhrase(raw: string): string {
   let s = raw.trim();
   s = s.replace(/^["'“”‘’«»`]+|["'“”‘’«»`]+$/g, "").trim();
+  // «diga hola con la voz de Jorge»: la indicación de voz no forma parte de la frase.
+  s = s.replace(/\s*,?\s*(?:con|en|usando)\s+(?:la\s+)?voz\s+de\s+jorge\s*$/i, "").trim();
+  s = s.replace(/^(?:en\s+voz\s+alta|en\s+voz\s+fuerte)\s+/i, "").trim();
   s = s.replace(/\s+(?:por\s+favor|gracias)\s*$/i, "").trim();
   s = s.replace(/\s+(?:fin\s+de\s+las\s+comillas|cierra\s+comillas|fin)\s*$/i, "").trim();
   return s;
@@ -123,7 +126,7 @@ export function extractDirectSay(raw: string): string | null {
 
   // «diga: baile doña hilda» / «repite: ...»
   const colon = text.match(
-    /^(?:.{0,40}?)\b(?:diga|digas|digame|d[ií]game|dime|di|repite|repetir|pronuncia|recita|lee|decir)\b\s*:\s*([\s\S]+)$/i,
+    /^(?:.{0,40}?)\b(?:diga|digas|digan|digame|d[ií]game|dime|dices|dice|decime|dec[ií]|di|repite|repitas|repitan|repetir|pronuncia|recita|lee|decir)\b\s*:\s*([\s\S]+)$/i,
   );
   if (colon) {
     const phrase = cleanPhrase(colon[1].replace(/^que\s+/i, ""));
@@ -133,7 +136,7 @@ export function extractDirectSay(raw: string): string | null {
   // «diga baile doña hilda» sin comillas (frecuente al dictar por voz).
   if (!/[?¿]/.test(text)) {
     const direct = text.match(
-      /^(?:(?:oye|hola|xarman|xarma)[\s,]+)*(?:que\s+)?(?:me\s+)?(?:diga|digas|digame|d[ií]game|dime|di|repite|repetir|pronuncia|pronunciar|recita|recitar|lee|leer|decir)\b[\s,.:;-]+([\s\S]+)$/i,
+      /^(?:(?:oye|hola|xarman|xarma|por\s+favor)[\s,]+)*(?:(?:quiero|necesito|me\s+gustar[ií]a|puedes|podr[ií]as)\s+)?(?:que\s+)?(?:me\s+)?(?:diga|digas|digan|digame|d[ií]game|dime|dices|dice|decime|dec[ií]|di|repite|repitas|repitan|repetir|pronuncia|pronuncies|pronunciar|recita|recites|recitar|lee|leas|leer|decir)\b[\s,.:;-]+([\s\S]+)$/i,
     );
     if (direct) {
       const phrase = cleanPhrase(direct[1].replace(/^que\s+/i, ""));

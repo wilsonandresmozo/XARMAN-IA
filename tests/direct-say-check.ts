@@ -30,12 +30,20 @@ expects("diga 'uno' y 'dos'", "uno. dos");
 expects("diga '¿cómo estás?'", "¿cómo estás?");
 expects("'baile doña hilda'", "baile doña hilda");
 expects("Xarman, 'baile doña hilda'", "baile doña hilda");
+expects('Diga, "baile doña Hilda" con la voz de Jorge', "baile doña Hilda");
+expects('"doña Hilda baile"', "doña Hilda baile");
+expects("quiero que digas 'hola'", "hola");
+expects("puedes decir «hola»", "hola");
 
 // Sin comillas (dictado por voz)
 expects("diga baile doña hilda", "baile doña hilda");
+expects("diga baile doña Hilda con la voz de Jorge", "baile doña Hilda");
 expects("repite baile doña hilda", "baile doña hilda");
 expects("diga: hola mundo", "hola mundo");
 expects("diga entre comillas baile doña hilda", "baile doña hilda");
+expects("quiero que digas hola mundo", "hola mundo");
+expects("puedes decir hola mundo", "hola mundo");
+expects("me gustaría que repitas hola", "hola");
 expects("diga 'hola' por favor", "hola");
 expects("diga 'hola' fin de las comillas", "hola");
 
