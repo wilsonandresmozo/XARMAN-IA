@@ -95,6 +95,8 @@ interface PairResponse {
 interface CommandResponse {
   reply: string;
   cancelled?: boolean;
+  voice?: string;
+  pc_voice?: boolean;
 }
 
 interface ChatLine {
@@ -659,7 +661,10 @@ export default function RemoteApp() {
       }
       const reply = String(result.reply ?? "").trim() || "Listo, señor.";
       pushMessage("assistant", reply);
-      await speakOnPhone(reply);
+      // Si el PC ya pronuncia la frase con la voz de Jorge, no la repetimos con la voz del celular.
+      if (!(result.voice && result.pc_voice !== false)) {
+        await speakOnPhone(reply);
+      }
       if (!speakingRef.current) setOrbActivity("idle");
     } catch (error) {
       sendingRef.current = false;

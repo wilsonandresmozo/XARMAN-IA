@@ -9,6 +9,7 @@ import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 
 import forge from "node-forge";
 import QRCode from "qrcode";
 import { cancelCurrentRun } from "./agent";
+import { extractDirectSay, JORGE_VOICE } from "./directSay";
 import { addSseClient, broadcast, removeSseClient } from "./events";
 import {
   GUARDIAN_PAUSE_MS,
@@ -69,6 +70,7 @@ export interface RemoteHost {
     model: string;
     steps: number;
     cancelled?: boolean;
+    voice?: string;
   }>;
   getLiveState(): LiveStateSnapshot;
   cancelShutdownTimer(): void;
@@ -1096,7 +1098,10 @@ function sendDirectRemoteReply(
   device: RemoteDeviceStored,
   text: string,
   replyText: string,
+  opts?: { provider?: string; model?: string; voice?: string },
 ): void {
+  const provider = opts?.provider ?? "guardian";
+  const model = opts?.model ?? "guardian";
   broadcast("remote-command", { text, device_name: device.name, device_id: device.id });
   const willSpeakOnPc =
     store.settings.remote_tts_pc !== false && store.settings.voice_enabled !== false;
@@ -1105,12 +1110,13 @@ function sendDirectRemoteReply(
     cancelled: false,
     pc_voice: willSpeakOnPc,
     steps: 0,
-    provider: "guardian",
-    model: "guardian",
+    provider,
+    model,
+    voice: opts?.voice,
     device_name: device.name,
   });
   if (willSpeakOnPc) {
-    void speakOnPc(store, replyText)
+    void speakOnPc(store, replyText, opts?.voice)
       .catch(() => false)
       .finally(() => {
         broadcast("remote-voice-done", { device_name: device.name });
@@ -1118,9 +1124,11 @@ function sendDirectRemoteReply(
   }
   sendRemoteJson(res, 200, {
     reply: replyText,
-    provider: "guardian",
-    model: "guardian",
+    provider,
+    model,
     steps: 0,
+    voice: opts?.voice,
+    pc_voice: willSpeakOnPc,
   });
 }
 
@@ -1259,6 +1267,15 @@ async function handleRemoteRequest(
     const text = String(body.text ?? "").trim();
     if (!text) throw new RemoteHttpError(400, "La orden está vacía.");
     if (text.length > 2000) throw new RemoteHttpError(400, "La orden es demasiado larga (máximo 2.000 caracteres).");
+    const directSay = extractDirectSay(text);
+    if (directSay) {
+      sendDirectRemoteReply(store, res, device, text, directSay, {
+        provider: "xarman",
+        model: "jorge",
+        voice: JORGE_VOICE,
+      });
+      return;
+    }
     if (isGuardianPausePhrase(text)) {
       if (store.settings.guardian_enabled === true || guardianAlarmActive()) {
         const wasActive = guardianAlarmActive();
@@ -1341,16 +1358,17 @@ async function handleRemoteRequest(
         steps: reply.steps,
         provider: reply.provider,
         model: reply.model,
+        voice: reply.voice,
         device_name: device.name,
       });
       if (willSpeakOnPc) {
-        void speakOnPc(store, reply.reply)
+        void speakOnPc(store, reply.reply, reply.voice)
           .catch(() => false)
           .finally(() => {
             broadcast("remote-voice-done", { device_name: device.name });
           });
       }
-      sendRemoteJson(res, 200, reply);
+      sendRemoteJson(res, 200, { ...reply, pc_voice: willSpeakOnPc });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       broadcast("remote-reply", {

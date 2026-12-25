@@ -106,6 +106,8 @@ export interface ChatReply {
   model: string;
   steps: number;
   cancelled?: boolean;
+  voice?: string;
+  pc_voice?: boolean;
 }
 
 export type Risk = "safe" | "confirm" | "danger";

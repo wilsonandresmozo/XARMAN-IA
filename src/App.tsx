@@ -433,7 +433,7 @@ export default function App() {
   }, []);
 
   const speakReply = useCallback(
-    async (text: string) => {
+    async (text: string, voiceOverride?: string) => {
       const current = viewRef.current;
       const clean = cleanForSpeech(text);
       if (!clean || !current?.settings.voice_enabled) {
@@ -462,14 +462,14 @@ export default function App() {
       // El backend usa OpenAI si hay clave o la voz local de Windows (SAPI) si no.
       // Si el backend falla, se intenta la voz del navegador como último recurso.
       try {
-        const speech = await api.synthesizeSpeech(clean);
+        const speech = await api.synthesizeSpeech(clean, voiceOverride);
         if (speechSeqRef.current !== seq) return;
         startPlayback(playAudioBase64(speech.audio_base64, speech.mime, finish));
         return;
       } catch (error) {
         if (speechSeqRef.current !== seq) return;
         if (localTtsAvailable()) {
-          startPlayback(speakLocal(clean, current.settings.voice_name, finish));
+          startPlayback(speakLocal(clean, voiceOverride || current.settings.voice_name, finish));
           return;
         }
         showToast(errorMessage(error));
@@ -818,11 +818,13 @@ export default function App() {
       setMessages((prev) => [...prev, { id: uid(), role: "user", content: text, ts: Date.now() }]);
       setActivity("thinking");
       startProgressTicker();
+      let ackTimer: number | null = null;
       if (opts?.voice) {
         const ack = buildVoiceAck(text);
-        window.setTimeout(() => {
+        ackTimer = window.setTimeout(() => {
+          ackTimer = null;
           if (busyRef.current) speakProgress(ack, { force: true, interrupt: true });
-        }, 40);
+        }, 250);
       }
       try {
         let reply: ChatReply | null = null;
@@ -845,6 +847,10 @@ export default function App() {
         }
         if (lastError) throw lastError;
         if (!reply) throw new Error("Sin respuesta del núcleo local.");
+        if (ackTimer !== null) {
+          window.clearTimeout(ackTimer);
+          ackTimer = null;
+        }
         stopProgressTicker();
         if (reply.cancelled) {
           // Tarea interrumpida por el usuario: no se muestra respuesta ni se habla.
@@ -869,7 +875,7 @@ export default function App() {
         const shouldSpeak =
           autoSpeakRef.current && Boolean(viewRef.current?.settings.voice_enabled);
         if (shouldSpeak) {
-          await speakReply(reply.reply);
+          await speakReply(reply.reply, reply.voice);
         } else {
           setActivity("idle");
         }
@@ -885,6 +891,10 @@ export default function App() {
           window.setTimeout(() => setActivity((prev) => (prev === "error" ? "idle" : prev)), 4500);
         }
       } finally {
+        if (ackTimer !== null) {
+          window.clearTimeout(ackTimer);
+          ackTimer = null;
+        }
         stopProgressTicker();
         busyRef.current = false;
         setBusy(false);

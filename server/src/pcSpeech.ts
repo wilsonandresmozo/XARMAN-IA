@@ -95,7 +95,11 @@ export function stopPcSpeech(): void {
  * mientras habla, corta la voz anterior y reproduce la nueva. Devuelve true si
  * llegó a reproducir (o si se completó en modo de prueba).
  */
-export async function speakOnPc(store: Store, rawText: string): Promise<boolean> {
+export async function speakOnPc(
+  store: Store,
+  rawText: string,
+  voiceOverride?: string,
+): Promise<boolean> {
   const text = cleanTextForSpeech(rawText).slice(0, 4000);
   if (!text) return false;
 
@@ -119,7 +123,7 @@ export async function speakOnPc(store: Store, rawText: string): Promise<boolean>
 
   let speech: Awaited<ReturnType<typeof synthesizeSpeech>>;
   try {
-    speech = await synthesizeSpeech(store, text);
+    speech = await synthesizeSpeech(store, text, voiceOverride);
   } catch {
     return false;
   }

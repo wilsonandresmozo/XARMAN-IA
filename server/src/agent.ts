@@ -1,4 +1,5 @@
 import os from "node:os";
+import { extractDirectSay, JORGE_VOICE } from "./directSay";
 import { broadcast, requestPermission } from "./events";
 import { chatCompletion, resolveProvider, type ResolvedProvider } from "./llm";
 import type { AuditEntry, Store } from "./state";
@@ -67,6 +68,8 @@ export interface ChatReply {
   model: string;
   steps: number;
   cancelled?: boolean;
+  /** Voz local forzada para esta respuesta (p. ej. Jorge para texto entre comillas). */
+  voice?: string;
 }
 
 interface ToolCall {
@@ -216,6 +219,19 @@ export async function sendMessage(store: Store, text: string): Promise<ChatReply
   const userText = text.trim();
   if (!userText) throw new Error("El mensaje está vacío.");
   if (userText.length > 8000) throw new Error("El mensaje es demasiado largo (máximo 8.000 caracteres).");
+
+  // «Diga 'texto'» / «repite texto»: pronunciar tal cual con la voz de Jorge,
+  // sin consultar al modelo ni ejecutar herramientas.
+  const directSay = extractDirectSay(userText);
+  if (directSay) {
+    return {
+      reply: directSay,
+      provider: "xarman",
+      model: "jorge",
+      steps: 0,
+      voice: JORGE_VOICE,
+    };
+  }
 
   let cfg: ResolvedProvider;
   try {
