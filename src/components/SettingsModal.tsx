@@ -1540,6 +1540,23 @@ export default function SettingsModal({
                     </small>
                   </span>
                 </label>
+                <label className="toggle-row">
+                  <input
+                    type="checkbox"
+                    checked={draft.remote_quiet !== false}
+                    disabled={!draft.remote_enabled}
+                    onChange={(e) => setDraft({ ...draft, remote_quiet: e.target.checked })}
+                  />
+                  <span>
+                    <strong>Modo discreto en el celular (reunión): hablar poco</strong>
+                    <small>
+                      Las órdenes del celular reciben respuestas muy cortas y el PC no narra
+                      herramientas («Ejecutando comando», «Buscando…»). Si mandas una frase
+                      entre comillas, solo se pronuncia la frase. Ideal en reuniones o con
+                      música; desactívalo si quieres respuestas detalladas desde el celular.
+                    </small>
+                  </span>
+                </label>
 
                 {!view.settings.remote_enabled ? (
                   <p className="card-hint">

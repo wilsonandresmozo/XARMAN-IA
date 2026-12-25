@@ -100,8 +100,16 @@ export function cancelCurrentRun(): boolean {
   return true;
 }
 
-function emitAgentEvent(payload: Record<string, unknown>): void {
-  broadcast("agent-event", payload);
+export interface SendOptions {
+  fromRemote?: boolean;
+  quiet?: boolean;
+}
+
+function emitAgentEvent(payload: Record<string, unknown>, opts?: SendOptions): void {
+  const extra = opts?.fromRemote
+    ? { from_remote: true, quiet: opts.quiet === true }
+    : {};
+  broadcast("agent-event", { ...payload, ...extra });
 }
 
 function oneLine(value: string, max: number): string {
@@ -218,10 +226,15 @@ async function authorizeAndRun(
   return { ok, output, decision };
 }
 
-export async function sendMessage(store: Store, text: string): Promise<ChatReply> {
+export async function sendMessage(
+  store: Store,
+  text: string,
+  opts: SendOptions = {},
+): Promise<ChatReply> {
   const userText = text.trim();
   if (!userText) throw new Error("El mensaje está vacío.");
   if (userText.length > 8000) throw new Error("El mensaje es demasiado largo (máximo 8.000 caracteres).");
+  const remoteQuiet = opts.fromRemote === true && opts.quiet !== false;
 
   // «Diga 'texto'» / «repite texto»: pronunciar tal cual con la voz de Jorge,
   // sin consultar al modelo ni ejecutar herramientas.
@@ -241,7 +254,7 @@ export async function sendMessage(store: Store, text: string): Promise<ChatReply
     cfg = resolveProvider(store);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    emitAgentEvent({ kind: "error", message });
+    emitAgentEvent({ kind: "error", message }, opts);
     throw error;
   }
 
@@ -256,6 +269,11 @@ export async function sendMessage(store: Store, text: string): Promise<ChatReply
   }
   if (store.settings.custom_instructions) {
     system += `\n[INSTRUCCIONES PERSONALIZADAS DEL USUARIO]\n${store.settings.custom_instructions}\n`;
+  }
+  if (remoteQuiet) {
+    system +=
+      `\n[MODO DISCRETO - CELULAR]\n` +
+      `El usuario te escribe desde el celular, posiblemente en una reunión familiar o acompañado. Habla muy poco: responde en una sola frase corta (máximo 10 palabras), sin saludos ni «señor» innecesario, sin listas, explicaciones ni preguntas de seguimiento salvo que el usuario pida detalle. Para órdenes de música o acciones simples responde solo «Listo» o «Sonando» (1-2 palabras). Si pide decir, repetir, pronunciar o recitar una frase o un texto, responde únicamente con el texto exacto a pronunciar, sin agregar nada antes ni después. Nunca narres herramientas ni digas «ejecutando comando», «comando ejecutado», ni menciones altavoces, herramientas ni cómo lo hiciste.\n`;
   }
 
   // Historial persistente (solo turnos user/assistant finales).
@@ -275,13 +293,16 @@ export async function sendMessage(store: Store, text: string): Promise<ChatReply
   activeAbort = abort;
 
   const cancelledReply = (steps: number): ChatReply => {
-    emitAgentEvent({
-      kind: "done",
-      steps,
-      provider: cfg.provider,
-      model: cfg.model,
-      cancelled: true,
-    });
+    emitAgentEvent(
+      {
+        kind: "done",
+        steps,
+        provider: cfg.provider,
+        model: cfg.model,
+        cancelled: true,
+      },
+      opts,
+    );
     return {
       reply: "",
       provider: cfg.provider,
@@ -294,7 +315,7 @@ export async function sendMessage(store: Store, text: string): Promise<ChatReply
   try {
     for (let step = 1; step <= maxSteps; step++) {
       if (cancelRequested) return cancelledReply(step - 1);
-      emitAgentEvent({ kind: "status", status: "thinking", step, max_steps: maxSteps });
+      emitAgentEvent({ kind: "status", status: "thinking", step, max_steps: maxSteps }, opts);
 
       let message: Record<string, unknown>;
       try {
@@ -305,7 +326,7 @@ export async function sendMessage(store: Store, text: string): Promise<ChatReply
       } catch (error) {
         if (cancelRequested) return cancelledReply(step);
         const msg = error instanceof Error ? error.message : String(error);
-        emitAgentEvent({ kind: "error", message: msg });
+        emitAgentEvent({ kind: "error", message: msg }, opts);
         throw error;
       }
       if (cancelRequested) return cancelledReply(step);
@@ -327,12 +348,15 @@ export async function sendMessage(store: Store, text: string): Promise<ChatReply
         }
         store.saveHistory();
 
-        emitAgentEvent({
-          kind: "done",
-          steps: step,
-          provider: cfg.provider,
-          model: cfg.model,
-        });
+        emitAgentEvent(
+          {
+            kind: "done",
+            steps: step,
+            provider: cfg.provider,
+            model: cfg.model,
+          },
+          opts,
+        );
 
         return { reply: content, provider: cfg.provider, model: cfg.model, steps: step };
       }
@@ -358,25 +382,31 @@ export async function sendMessage(store: Store, text: string): Promise<ChatReply
           args = {};
         }
 
-        emitAgentEvent({
-          kind: "tool_call",
-          id: callId,
-          tool: fname,
-          args_summary: oneLine(JSON.stringify(args), 220),
-          step,
-        });
+        emitAgentEvent(
+          {
+            kind: "tool_call",
+            id: callId,
+            tool: fname,
+            args_summary: oneLine(JSON.stringify(args), 220),
+            step,
+          },
+          opts,
+        );
 
         const outcome = await authorizeAndRun(store, fname, args);
         if (cancelRequested) return cancelledReply(step);
 
-        emitAgentEvent({
-          kind: "tool_result",
-          id: callId,
-          tool: fname,
-          ok: outcome.ok,
-          decision: outcome.decision,
-          summary: oneLine(outcome.output, 320),
-        });
+        emitAgentEvent(
+          {
+            kind: "tool_result",
+            id: callId,
+            tool: fname,
+            ok: outcome.ok,
+            decision: outcome.decision,
+            summary: oneLine(outcome.output, 320),
+          },
+          opts,
+        );
 
         const contentForModel = outcome.ok
           ? outcome.output
@@ -390,7 +420,10 @@ export async function sendMessage(store: Store, text: string): Promise<ChatReply
       }
     }
 
-    emitAgentEvent({ kind: "done", steps: maxSteps, provider: cfg.provider, model: cfg.model });
+    emitAgentEvent(
+      { kind: "done", steps: maxSteps, provider: cfg.provider, model: cfg.model },
+      opts,
+    );
 
     return {
       reply: `He alcanzado el límite de ${maxSteps} pasos con esta tarea, señor. Puedes pedirme que continúe o dividirla en partes más pequeñas.`,

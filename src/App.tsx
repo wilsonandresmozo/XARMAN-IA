@@ -392,7 +392,10 @@ export default function App() {
         } else if (event.kind === "tool_call" && event.id) {
           const id = event.id;
           setActivity("acting");
-          announceToolRef.current(event.tool ?? "", event.args_summary ?? "");
+          // En modo discreto desde el celular no se narran las herramientas en voz alta.
+          if (!event.quiet) {
+            announceToolRef.current(event.tool ?? "", event.args_summary ?? "");
+          }
           setTools((prev) => [
             ...prev.slice(-7),
             {

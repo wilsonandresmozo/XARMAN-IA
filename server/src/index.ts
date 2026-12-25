@@ -144,7 +144,10 @@ const remoteHost: RemoteHost = {
     if (busy) throw new Error("XARMAN ya está procesando una tarea, señor. Espera o pulsa Detener.");
     busy = true;
     try {
-      return await sendMessage(store, text);
+      return await sendMessage(store, text, {
+        fromRemote: true,
+        quiet: store.settings.remote_quiet !== false,
+      });
     } finally {
       busy = false;
     }

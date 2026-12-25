@@ -30,6 +30,7 @@ export interface AppSettings {
   remote_enabled: boolean;
   remote_tts_pc: boolean;
   remote_tts_phone: boolean;
+  remote_quiet: boolean;
   guardian_enabled: boolean;
 }
 
@@ -149,6 +150,8 @@ export interface AgentEvent {
   provider?: string;
   model?: string;
   message?: string;
+  from_remote?: boolean;
+  quiet?: boolean;
 }
 
 export interface SpeechOut {
