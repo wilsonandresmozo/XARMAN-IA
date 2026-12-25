@@ -13,6 +13,7 @@ import {
   readScreenText,
   type DesktopWindow,
 } from "./desktop";
+import { setBassBoost, toggleBassBoost } from "./audioFx";
 import { scheduleXarmanRestart } from "./lifecycle";
 import { isXarmanProject, xarmanProjectRoot } from "./project";
 import type { Store } from "./state";
@@ -410,6 +411,21 @@ export function toolSpecs(): ToolSpec[] {
         },
       },
       risk: "confirm",
+    },
+    {
+      name: "set_bass_boost",
+      description:
+        "Activa, desactiva o alterna el modo bajo (Bass Boost) del PC mediante Equalizer APO. Úsala cuando el usuario pida «modo bajo», «más bajo», «bass boost», «más graves» o «quita el bajo».",
+      parameters: {
+        type: "OBJECT",
+        properties: {
+          enabled: {
+            type: "BOOLEAN",
+            description: "true para activar el modo bajo, false para desactivarlo. Si se omite, alterna el estado actual.",
+          },
+        },
+      },
+      risk: "safe",
     },
   ];
 }
@@ -907,6 +923,8 @@ export async function executeTool(
       return toolSelfModify(store, args);
     case "restart_xarman":
       return toolRestartXarman(args);
+    case "set_bass_boost":
+      return toolSetBassBoost(store, args);
     default:
       throw new Error(`Herramienta desconocida: ${name}`);
   }
@@ -1579,4 +1597,13 @@ function toolRestartXarman(args: Record<string, unknown>): string {
     throw new Error("El reinicio ordenado solo está disponible ejecutando XARMAN como aplicación.");
   }
   return `Reinicio de XARMAN programado en ${seconds} segundos: la ventana actual se cerrará y se abrirá de nuevo con la versión actualizada.`;
+}
+
+function toolSetBassBoost(store: Store, args: Record<string, unknown>): string {
+  const raw = args.enabled;
+  const status =
+    typeof raw === "boolean" ? setBassBoost(store, raw) : toggleBassBoost(store);
+  return status.enabled
+    ? "Modo bajo activado: refuerzo de graves aplicado en todo el audio del PC con Equalizer APO."
+    : "Modo bajo desactivado: el audio del PC vuelve a sonar plano.";
 }

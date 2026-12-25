@@ -769,6 +769,13 @@ button:disabled {
   margin: 0 2px;
 }
 
+.remote-quick-btn.bass-btn.active {
+  color: #02121d;
+  background: linear-gradient(135deg, #8fe9ff, #00d4ff);
+  border-color: transparent;
+  box-shadow: 0 0 18px rgba(0, 212, 255, 0.45);
+}
+
 .remote-stop-btn {
   margin-left: auto;
   flex: 0 0 auto;

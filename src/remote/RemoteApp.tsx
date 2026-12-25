@@ -14,6 +14,7 @@ import {
   Volume1,
   Volume2,
   VolumeX,
+  Waves,
   Wifi,
   WifiOff,
 } from "lucide-react";
@@ -75,6 +76,8 @@ interface StateResponse {
   activity: string;
   busy: boolean;
   guardian_alarm?: boolean;
+  bass_enabled?: boolean;
+  bass_available?: boolean;
   awaitingCommand: boolean;
   pendingConfirm: boolean;
   followupActive: boolean;
@@ -251,6 +254,8 @@ export default function RemoteApp() {
   const [serverState, setServerState] = useState<StateResponse | null>(null);
   const [ttsPhone, setTtsPhone] = useState(true);
   const [guardianAlarm, setGuardianAlarm] = useState(false);
+  const [bassEnabled, setBassEnabled] = useState(false);
+  const [bassAvailable, setBassAvailable] = useState(false);
   const [connected, setConnected] = useState(true);
   const [sseConnected, setSseConnected] = useState(false);
   const [messages, setMessages] = useState<ChatLine[]>([]);
@@ -464,6 +469,8 @@ export default function RemoteApp() {
         setServerState(state);
         setConnected(true);
         setTtsPhone(state.tts_phone);
+        setBassEnabled(state.bass_enabled === true);
+        setBassAvailable(state.bass_available === true);
         const alarmActive = Boolean(state.guardian_alarm);
         setGuardianAlarm(alarmActive);
         if (alarmActive) {
@@ -697,6 +704,20 @@ export default function RemoteApp() {
       showHint(res.message || "Hecho.");
     } catch (error) {
       showHint(error instanceof Error ? error.message : "No se pudo controlar la música.");
+    }
+  }
+
+  async function toggleBass() {
+    try {
+      const res = await remoteFetch<{ enabled?: boolean; available?: boolean; message?: string }>(
+        "/remote-api/bass",
+        { method: "POST", body: JSON.stringify({ toggle: true }) },
+      );
+      setBassEnabled(res.enabled === true);
+      setBassAvailable(res.available !== false);
+      showHint(res.message || (res.enabled ? "Modo bajo activado." : "Modo bajo desactivado."));
+    } catch (error) {
+      showHint(error instanceof Error ? error.message : "No se pudo cambiar el modo bajo.");
     }
   }
 
@@ -1196,6 +1217,18 @@ export default function RemoteApp() {
         <button type="button" className="remote-quick-btn" title="Silenciar" aria-label="Silenciar" onClick={() => void sendMedia("mute")}>
           <VolumeX size={20} />
         </button>
+        {bassAvailable && (
+          <button
+            type="button"
+            className={`remote-quick-btn bass-btn ${bassEnabled ? "active" : ""}`}
+            title={bassEnabled ? "Modo bajo activado (tocar para quitar)" : "Activar modo bajo (Bass Boost)"}
+            aria-label="Alternar modo bajo"
+            aria-pressed={bassEnabled}
+            onClick={() => void toggleBass()}
+          >
+            <Waves size={20} />
+          </button>
+        )}
         {busy && (
           <button type="button" className="remote-stop-btn" title="Detener tarea" onClick={() => void cancelTask()}>
             <Square size={13} /> Detener

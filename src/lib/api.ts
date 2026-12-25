@@ -2,6 +2,7 @@ import type {
   AgentEvent,
   AppSettings,
   AuditEntry,
+  BassBoostStatus,
   ChatReply,
   MemoryData,
   PermissionDecision,
@@ -85,6 +86,12 @@ export const api = {
     request<{ decision: "si" | "no" | "duda" }>("/api/gate/classify", {
       method: "POST",
       body: JSON.stringify({ text }),
+    }),
+  getBassBoost: () => request<BassBoostStatus>("/api/audio/bass"),
+  setBassBoost: (enabled?: boolean) =>
+    request<BassBoostStatus>("/api/audio/bass", {
+      method: "POST",
+      body: JSON.stringify(enabled === undefined ? { toggle: true } : { enabled }),
     }),
   newConversation: () =>
     request<{ ok: true }>("/api/conversation/new", { method: "POST" }),

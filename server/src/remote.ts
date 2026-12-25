@@ -9,6 +9,7 @@ import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 
 import forge from "node-forge";
 import QRCode from "qrcode";
 import { cancelCurrentRun } from "./agent";
+import { bassBoostStatus, setBassBoost, toggleBassBoost } from "./audioFx";
 import { extractDirectSay, JORGE_VOICE } from "./directSay";
 import { addSseClient, broadcast, removeSseClient } from "./events";
 import {
@@ -1215,10 +1216,13 @@ async function handleRemoteRequest(
     const fresh = live.updatedAt > 0 && Date.now() - live.updatedAt < 8000;
     let activity = fresh ? live.activity : "idle";
     if (host.isBusy() && activity === "idle") activity = "thinking";
+    const bass = bassBoostStatus(store);
     sendRemoteJson(res, 200, {
       activity,
       busy: host.isBusy(),
       guardian_alarm: guardianAlarmActive(),
+      bass_enabled: bass.enabled,
+      bass_available: bass.available,
       awaitingCommand: fresh && live.awaitingCommand,
       pendingConfirm: fresh && live.pendingConfirm,
       followupActive: fresh && live.followupActive,
@@ -1416,6 +1420,22 @@ async function handleRemoteRequest(
     try {
       const speech = await synthesizeSpeech(store, text);
       sendRemoteJson(res, 200, speech);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new RemoteHttpError(400, message);
+    }
+    return;
+  }
+
+  if (pathname === "/remote-api/bass" && method === "POST") {
+    const body = await readRemoteJson<{ enabled?: boolean; toggle?: boolean }>(req, 10_000);
+    try {
+      const status =
+        typeof body.enabled === "boolean" ? setBassBoost(store, body.enabled) : toggleBassBoost(store);
+      sendRemoteJson(res, 200, {
+        ...status,
+        message: status.enabled ? "Modo bajo activado." : "Modo bajo desactivado.",
+      });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       throw new RemoteHttpError(400, message);
