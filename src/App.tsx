@@ -381,16 +381,6 @@ export default function App() {
       onGuardianTamper: () => {
         setGuardianAlarm(true);
         setActivity("error");
-        setMessages((prev) => [
-          ...prev.slice(-39),
-          {
-            id: `guardian-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            role: "assistant",
-            content: "¡Me estás tocando sin autorización!",
-            ts: Date.now(),
-            meta: "Guardián",
-          },
-        ]);
       },
       onGuardianTamperEnd: () => {
         setGuardianAlarm(false);

@@ -2,7 +2,7 @@ import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "n
 import fs from "node:fs";
 import path from "node:path";
 import { broadcast } from "./events";
-import { speakOnPc, stopPcSpeech } from "./pcSpeech";
+import { stopPcSpeech } from "./pcSpeech";
 import type { Store } from "./state";
 
 /**
@@ -11,13 +11,13 @@ import type { Store } from "./state";
  *    y avisa solo de entradas FÍSICAS (ignora las inyectadas por XARMAN: teclas
  *    multimedia, navegación de YouTube, etc.).
  *  - Al detectar a alguien tocando el PC: se abre una esfera roja a pantalla completa
- *    que no se puede minimizar ni cerrar desde el PC, XARMAN se pone rojo y habla con
- *    su voz configurada. Todo sigue activo hasta que el dueño autoriza desde el celular.
+ *    (sin voz ni texto, para no interrumpir la música) que no se puede minimizar ni
+ *    cerrar desde el PC, y XARMAN se pone rojo. Todo sigue activo hasta que el dueño
+ *    autoriza desde el celular.
  */
 
 const COOLDOWN_MS = 25_000;
 export const GUARDIAN_PAUSE_MS = 2 * 60 * 1000;
-export const GUARDIAN_PHRASE = "¡Me estás tocando sin autorización!";
 
 function normalizePhrase(text: string): string {
   return String(text ?? "")
@@ -346,6 +346,4 @@ export function triggerGuardianAlarm(store: Store, kind = "test", detail = "manu
   lastTriggerAt = Date.now();
   ensureAlarmWindow(store);
   broadcast("guardian-tamper", { kind, detail, at: Date.now() });
-  if (store.settings.voice_enabled === false) return;
-  void speakOnPc(store, GUARDIAN_PHRASE).catch(() => false);
 }

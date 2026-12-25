@@ -513,7 +513,6 @@ export default function RemoteApp() {
     source.addEventListener("agent-event", onAgentEvent);
     const onGuardianTamper = () => {
       setGuardianAlarm(true);
-      pushMessage("system", "¡Me estás tocando sin autorización!");
       setOrbActivity("error");
       try {
         navigator.vibrate?.([220, 100, 220, 100, 350]);
@@ -1060,7 +1059,7 @@ export default function RemoteApp() {
       {guardianAlarm && (
         <div className="remote-alarm-banner">
           <div className="remote-alarm-text">
-            <strong>¡Me estás tocando sin autorización!</strong>
+            <strong>Alarma activada</strong>
           </div>
           <button
             type="button"
